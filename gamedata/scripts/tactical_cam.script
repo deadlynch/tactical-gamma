@@ -1,0 +1,160 @@
+-- Tactical camera (prototype): an overhead view that follows the actor.
+--   F6          toggle (change KEY below)
+--   mouse wheel zoom in/out while it is on
+--   aiming down sights drops to first person; leaving the aim returns here
+--   mouse up/down is ignored (head stays level) except while aiming
+-- The actor keeps walking with WASD and turning with the mouse; the camera
+-- stays behind and above, so W is always "up" on the screen.
+-- Uses level.set_cam_custom_position_direction from the modded exes.
+
+local KEY        = DIK_keys.DIK_F6
+local MIN_HEIGHT = 4      -- metres above the actor's chest
+local MAX_HEIGHT = 60
+local STEP       = 1.15   -- zoom factor per wheel notch
+local PITCH      = 55     -- degrees below the horizon the camera looks at the actor
+local SMOOTHING  = 3      -- engine camera smoothing (1 = none)
+
+local active  = false
+local aiming  = false     -- tactical view suspended while aiming down sights
+local height  = 15
+local saved_body          -- show_actor_body before we turned it on
+
+-- The engine skips the actor's body in first person; show_actor_body 2 draws
+-- body and weapon anyway, so the actor is visible from above.
+local function show_body(on)
+	if on then
+		local ok, v = pcall(function() return get_console():get_integer("show_actor_body") end)
+		saved_body = ok and v or 0
+		exec_console_cmd("show_actor_body 2")
+	elseif saved_body then
+		exec_console_cmd("show_actor_body " .. saved_body)
+		saved_body = nil
+	end
+end
+
+local function chest()
+	local p = db.actor:position()
+	return vector():set(p.x, p.y + 1.3, p.z)
+end
+
+-- Body facing turns in steps (the legs catch up only past a threshold), which
+-- made the camera jump. The view yaw from get_actor_direction follows the mouse
+-- smoothly; its sign is picked once against the body facing.
+local yaw_sign
+
+local function body_facing()
+	local f = db.actor:direction()
+	f = vector():set(f.x, 0, f.z)
+	if f:magnitude() < 0.001 then return vector():set(0, 0, 1) end
+	return f:normalize()
+end
+
+local function facing()
+	if not db.actor.get_actor_direction then return body_facing() end
+	local yaw = db.actor:get_actor_direction().x
+	if not yaw_sign then
+		local b = body_facing()
+		local a = vector():setHP(-yaw, 0)
+		yaw_sign = (a.x * b.x + a.z * b.z) >= 0 and -1 or 1
+	end
+	local f = vector():setHP(yaw_sign * yaw, 0)
+	return vector():set(f.x, 0, f.z):normalize()
+end
+
+-- Mouse up/down would tilt the actor's head and torso; outside the aim the
+-- view pitch is held level. Aiming (right mouse) frees it again.
+local function level_pitch()
+	if not db.actor.set_actor_direction then return end
+	local d = db.actor:get_actor_direction()
+	if math.abs(d.y) > 0.001 then
+		db.actor:set_actor_direction(d.x, 0, d.z)
+	end
+end
+
+local function place()
+	local target = chest()
+	local f = facing()
+
+	local back = height / math.tan(math.rad(PITCH))
+	local cam  = vector():set(target.x - f.x * back, target.y + height, target.z - f.z * back)
+	local dir  = vector():set(target.x - cam.x, target.y - cam.y, target.z - cam.z):normalize()
+	-- the engine takes heading/pitch/bank angles, not a vector
+	local hpb  = vector():set(dir:getH(), dir:getP(), 0)
+	level.set_cam_custom_position_direction(cam, hpb, SMOOTHING, false, false)
+end
+
+local function engage()
+	show_body(true)
+	place()
+end
+
+local function disengage()
+	level.remove_cam_custom_position_direction()
+	show_body(false)
+end
+
+local function set_active(on)
+	if on == active then return end
+	active = on
+	if on then
+		aiming = false
+		engage()
+	else
+		if not aiming then disengage() end
+		aiming = false
+	end
+end
+
+local function actor_on_weapon_zoom_in()
+	if active and not aiming then
+		aiming = true
+		disengage()
+	end
+end
+
+local function actor_on_weapon_zoom_out()
+	if active and aiming then
+		aiming = false
+		engage()
+	end
+end
+
+local function actor_on_update()
+	if active then
+		if not db.actor:alive() then return set_active(false) end
+		if not aiming then
+			level_pitch()
+			place()
+		end
+	end
+end
+
+local function on_key_press(dik)
+	if dik == KEY and db.actor and db.actor:alive() and actor_menu.is_hud_free() then
+		set_active(not active)
+	end
+end
+
+local function on_mouse_wheel(dir, flags)
+	if not active or aiming then return end
+	dir = tonumber(dir)
+	if dir == 0 then          -- wheel back: zoom out
+		height = math.min(MAX_HEIGHT, height * STEP)
+	elseif dir == 1 then      -- wheel forward: zoom in
+		height = math.max(MIN_HEIGHT, height / STEP)
+	end
+	flags.ret_value = false   -- don't switch weapons or scope zoom meanwhile
+end
+
+local function actor_on_net_destroy()
+	if active then set_active(false) end
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_update", actor_on_update)
+	RegisterScriptCallback("on_key_press", on_key_press)
+	RegisterScriptCallback("on_mouse_wheel", on_mouse_wheel)
+	RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
+	RegisterScriptCallback("actor_on_weapon_zoom_in", actor_on_weapon_zoom_in)
+	RegisterScriptCallback("actor_on_weapon_zoom_out", actor_on_weapon_zoom_out)
+end
