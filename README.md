@@ -18,6 +18,10 @@ It is a single Lua script, with no engine changes and no new assets.
 
 The tactical view turns itself off when you die or leave the game.
 
+### Buildings and tunnels
+
+When map geometry hides your character from the camera (a roof, a floor above, a tunnel, a tall wall), the view drops to first person on its own. It returns to the tactical view once the camera can see you again. Short delays (0.3 s to enter, 0.7 s to leave) keep it from flickering in doorways and under awnings.
+
 ### Loot labels
 
 Within 5 m, loose items (light yellow) and stalker corpses (pale red) get a floating name label that fades with distance. The nearest one within reach turns white with the use key in front: `[F] Knife`.
@@ -49,6 +53,8 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 | `LOOT_RADIUS` | `5` | metres around the actor that get loot labels |
 | `MAX_LABELS` | `24` | labels shown at most, nearest first |
 | `USE_RANGE` | `2.5` | metres: the use key takes loot this close |
+| `COVER_CHECK_MS` | `100` | how often the camera's line of sight is tested |
+| `COVER_ENTER_MS` / `COVER_LEAVE_MS` | `300` / `700` | blocked / clear this long before switching |
 
 ## How it works
 
@@ -56,12 +62,12 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 - **Visible actor:** first person does not render the body, so `show_actor_body 2` is set while the view is on and the previous value is restored afterwards.
 - **Level head:** outside the aim, the view pitch is reset to 0 each update.
 - **Aim:** `actor_on_weapon_zoom_in` suspends the custom camera; `actor_on_weapon_zoom_out` restores it.
+- **Buildings:** a `ray_pick` limited to static geometry (`rq_target.rqtStatic`) runs from the chest to the camera position; NPCs, items and the actor never block it. "Covered" suspends the tactical view the same way aiming does.
 - **Labels:** `level.iterate_nearest` scans every 300 ms; positions are projected each frame with `game.world2ui` onto a HUD window (`configs/ui/tactical_cam.xml`). If that file is not visible (for example, it was added while the game was running), labels turn off instead of crashing.
 - **Use key:** the engine's use ray starts at the camera, which looks at the actor, so it never hits loot. The script takes items with `db.actor:take_item` and opens corpses with `ui_inventory.start("loot", corpse)`.
 
 ## Known limitations
 
-- Indoors and in underground labs the camera sees the ceiling. Use it outside.
 - Shooting without aiming still fires from the camera, toward the ground. Aim (right mouse) to shoot.
 - Switching between the tactical and the aiming view is an instant cut.
 

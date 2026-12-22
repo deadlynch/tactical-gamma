@@ -5,6 +5,8 @@
 --   mouse up/down is ignored (head stays level) except while aiming
 --   loose items and stalker corpses nearby get a name label
 --   the use key (F) takes the nearest one within reach, no aiming needed
+--   when map geometry hides the actor from the camera (roofs, tunnels),
+--   first person takes over until the view is clear again
 -- The actor keeps walking with WASD and turning with the mouse; the camera
 -- stays behind and above, so W is always "up" on the screen.
 -- Uses level.set_cam_custom_position_direction from the modded exes.
@@ -22,8 +24,15 @@ local MAX_LABELS  = 24
 local SCAN_MS     = 300    -- how often the surroundings are scanned
 local USE_RANGE   = 2.5    -- metres: the use key takes loot this close
 
+-- cover: first person while the camera cannot see the actor
+local COVER_CHECK_MS = 100   -- how often the line of sight is tested
+local COVER_ENTER_MS = 300   -- blocked this long -> first person
+local COVER_LEAVE_MS = 700   -- clear this long   -> tactical again
+
 local active  = false
 local aiming  = false     -- tactical view suspended while aiming down sights
+local covered = false     -- ...or while geometry hides the actor from the camera
+local cover_checked, blocked_since, clear_since = 0, nil, nil
 local height  = 15
 local saved_body          -- show_actor_body before we turned it on
 
@@ -79,12 +88,15 @@ local function level_pitch()
 	end
 end
 
+local function cam_position(target)
+	local f    = facing()
+	local back = height / math.tan(math.rad(PITCH))
+	return vector():set(target.x - f.x * back, target.y + height, target.z - f.z * back)
+end
+
 local function place()
 	local target = chest()
-	local f = facing()
-
-	local back = height / math.tan(math.rad(PITCH))
-	local cam  = vector():set(target.x - f.x * back, target.y + height, target.z - f.z * back)
+	local cam  = cam_position(target)
 	local dir  = vector():set(target.x - cam.x, target.y - cam.y, target.z - cam.z):normalize()
 	-- the engine takes heading/pitch/bank angles, not a vector
 	local hpb  = vector():set(dir:getH(), dir:getP(), 0)
@@ -253,6 +265,29 @@ local function destroy_labels()
 	targets = {}
 end
 
+-- Can the camera see the actor? Only static map geometry counts, so NPCs,
+-- items and the actor's own body never block it.
+local function camera_blocked()
+	local target = chest()
+	local cam    = cam_position(target)
+	local dir    = vector():set(cam.x - target.x, cam.y - target.y, cam.z - target.z)
+	local dist   = dir:magnitude()
+	if dist < 0.01 then return false end
+	dir:normalize()
+	local pick = ray_pick()
+	pick:set_position(target)
+	pick:set_direction(dir)
+	pick:set_range(dist)
+	pick:set_flags(rq_target.rqtStatic)
+	if pick:query() == false then return false end
+	local hit = pick:get_distance()
+	return hit and hit > 0 and hit < dist - 0.2
+end
+
+local function suspended()
+	return aiming or covered
+end
+
 local function engage()
 	show_body(true)
 	place()
@@ -264,36 +299,66 @@ local function disengage()
 	show_body(false)
 end
 
+local function reset_cover()
+	covered, cover_checked, blocked_since, clear_since = false, 0, nil, nil
+end
+
 local function set_active(on)
 	if on == active then return end
 	active = on
 	if on then
 		aiming = false
+		reset_cover()
 		engage()
 	else
-		if not aiming then disengage() end
+		if not suspended() then disengage() end
 		aiming = false
+		reset_cover()
+	end
+end
+
+-- Change aiming/covered and switch cameras only when "suspended" flips.
+local function set_flags(new_aiming, new_covered)
+	local before = suspended()
+	aiming, covered = new_aiming, new_covered
+	local after = suspended()
+	if active and before ~= after then
+		if after then disengage() else engage() end
 	end
 end
 
 local function actor_on_weapon_zoom_in()
-	if active and not aiming then
-		aiming = true
-		disengage()
-	end
+	if active then set_flags(true, covered) end
 end
 
 local function actor_on_weapon_zoom_out()
-	if active and aiming then
-		aiming = false
-		engage()
+	if active then set_flags(false, covered) end
+end
+
+local function update_cover()
+	local now = time_global()
+	if now - cover_checked < COVER_CHECK_MS then return end
+	cover_checked = now
+	if camera_blocked() then
+		clear_since = nil
+		blocked_since = blocked_since or now
+		if not covered and now - blocked_since >= COVER_ENTER_MS then
+			set_flags(aiming, true)
+		end
+	else
+		blocked_since = nil
+		clear_since = clear_since or now
+		if covered and now - clear_since >= COVER_LEAVE_MS then
+			set_flags(aiming, false)
+		end
 	end
 end
 
 local function actor_on_update()
 	if active then
 		if not db.actor:alive() then return set_active(false) end
-		if not aiming then
+		update_cover()
+		if not suspended() then
 			level_pitch()
 			place()
 			update_labels()
@@ -302,7 +367,7 @@ local function actor_on_update()
 end
 
 local function on_key_press(dik)
-	if active and not aiming and dik_to_bind(dik) == key_bindings.kUSE
+	if active and not suspended() and dik_to_bind(dik) == key_bindings.kUSE
 		and db.actor and db.actor:alive() and actor_menu.is_hud_free() then
 		use_nearest()
 		return
@@ -313,7 +378,7 @@ local function on_key_press(dik)
 end
 
 local function on_mouse_wheel(dir, flags)
-	if not active or aiming then return end
+	if not active or suspended() then return end
 	dir = tonumber(dir)
 	if dir == 0 then          -- wheel back: zoom out
 		height = math.min(MAX_HEIGHT, height * STEP)
