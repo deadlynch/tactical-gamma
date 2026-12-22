@@ -26,7 +26,7 @@ The tactical view steps aside and returns by itself when:
 
 - you **aim** (right mouse);
 - map geometry **hides your character** from the camera (see below);
-- a **hand animation** plays: reloading, eating, drinking, bandaging, using items (*experimental*);
+- your **hands are busy**: reloading (any weapon type), or an FDDA Redone action such as eating, drinking, bandaging, backpack, headgear, skinning or item pickup;
 - you **talk** to someone: your character turns to the NPC, the dialog opens in first person, and the tactical view returns when it ends.
 
 ### Enemy ping
@@ -84,7 +84,7 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 | `PING_ANGLE` | `0.08` | share of the field of view around the centre that still counts |
 | `PING_MS` / `PING_FADE_MS` | `30000` / `10000` | mark lifetime / fade-out |
 | `ANIM_LEAVE_MS` | `400` | back to tactical this long after a hand animation |
-| `ANIM_LOG` | `false` | log HUD animation names, to tune the filter |
+| `ANIM_LOG` | `false` | log HUD animation names and busy/free switches, for debugging |
 
 ## How it works
 
@@ -96,7 +96,7 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 - **Buildings:** a `ray_pick` limited to static geometry (`rq_target.rqtStatic`) runs from the chest to the camera position; NPCs, items and the actor never block it. "Covered" suspends the tactical view the same way aiming does.
 - **Labels:** `level.iterate_nearest` scans every 300 ms; positions are projected each frame with `game.world2ui` onto a HUD window (`configs/ui/tactical_cam.xml`). If that file is not visible (for example, it was added while the game was running), labels turn off instead of crashing.
 - **Use key:** the engine's use ray starts at the camera, which looks at the actor, so it never hits loot. The script takes items with `db.actor:take_item`, opens stalker corpses with `ui_inventory.start("loot", corpse)` and boxes and mutant corpses with `obj:use(db.actor)`. For dialogs, calling `use()` or `run_talk_dialog` by hand opened the loot screen or nothing, so the script turns your character to the NPC's head, switches to first person and presses the real use key (`level.press_action`) three frames later; the engine then follows its normal path.
-- **Hand animations:** `actor_on_hud_animation_play` / `_end`, filtered to reload, use and script motions (FDDA consumables have no item); idle, walk, show and hide animations are ignored.
+- **Busy hands:** polled every frame, since animation names differ per weapon and FDDA's motions fire no HUD animation callback: the active weapon in reload state (`get_state() == 7`) or FDDA Redone's action queue running (`lam2.is_running()`, looked up once and skipped when the mod is absent).
 - **Ping:** the enemy closest to the screen-centre ray within the angle and range, seen by the actor; drawn on the same HUD window as the labels. `quickdraw.hit_key` is wrapped so quick melee stays quiet while the middle mouse pings.
 
 ## Known limitations

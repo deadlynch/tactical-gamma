@@ -12,7 +12,7 @@
 --   middle mouse pings the enemy under the screen centre (only one your
 --   character can see), in the tactical view or while aiming / using
 --   binoculars; the mark stays at its last known position for a while
---   reloading, eating, bandaging and other hand animations play in first
+--   reloading, eating, bandaging and other hand actions play in first
 --   person and return to the tactical view when they end
 --   when map geometry hides the actor from the camera (roofs, tunnels),
 --   first person takes over until the view is clear again
@@ -577,44 +577,53 @@ end
 
 -- Hand animations are first-person only (the body seen from outside has no
 -- eating or bandaging animation), so those actions switch to first person.
--- Script motions (no item: FDDA consumables, bandages...) always count.
-local ACTION_ANIMS = { "reload", "anm_use", "anm_eat", "anm_drink", "anm_bandage", "anm_heal", "anm_inject", "anm_unjam", "anm_switch" }
+-- Animation names differ per weapon and FDDA's motions fire no HUD animation
+-- callback, so the state is polled instead:
+--   * the active weapon is reloading (state 7: magazines, tubes, bolt actions)
+--   * FDDA Redone's action queue (lam2) is running: consumables, bandages,
+--     backpack, headgear, skinning, pickup
+local WPN_STATE_RELOAD = 7
 
-local function is_action_anim(name, item)
-	if not item then return true end
-	name = string.lower(name or "")
-	for _, pat in ipairs(ACTION_ANIMS) do
-		if string.find(name, pat, 1, true) then return true end
+local lam2_mod   -- FDDA Redone's lam2 namespace, false if absent (looked up once)
+
+local function hands_busy()
+	local wpn = db.actor:active_item()
+	if wpn and wpn.get_state and wpn:get_state() == WPN_STATE_RELOAD then return true end
+	if lam2_mod == nil then
+		local ok, m = pcall(function() return lam2 end)
+		lam2_mod = (ok and m and m.is_running) and m or false
 	end
-	return false
+	return lam2_mod and lam2_mod.is_running() and true or false
 end
 
 local function actor_on_hud_animation_play(anm_table, item)
-	if not active then return end
-	local name = anm_table and anm_table.anm_name or "?"
-	if ANIM_LOG then
-		printf("[tactical_cam] hud anim play: %s | item %s", name, item and item:section() or "none")
-	end
-	if is_action_anim(name, item) then
-		anim_since, anim_end_at = time_global(), nil
-		if not animating then set_flags(aiming, covered, true) end
-	elseif animating and string.find(name, "anm_idle", 1, true) then
-		anim_end_at = anim_end_at or (time_global() + ANIM_LEAVE_MS)
+	if active and ANIM_LOG then
+		printf("[tactical_cam] hud anim play: %s | item %s",
+			anm_table and anm_table.anm_name or "?", item and item:section() or "none")
 	end
 end
 
 local function actor_on_hud_animation_end(item, section, motion)
-	if not (active and animating) then return end
-	if ANIM_LOG then printf("[tactical_cam] hud anim end: %s | %s", tostring(motion), tostring(section)) end
-	if is_action_anim(motion, item) then
-		anim_end_at = time_global() + ANIM_LEAVE_MS
-	end
 end
 
 local function update_anim()
-	if not animating then return end
 	local now = time_global()
-	if (anim_end_at and now >= anim_end_at) or (anim_since and now - anim_since > ANIM_MAX_MS) then
+	if hands_busy() then
+		anim_end_at = nil
+		if not animating then
+			anim_since = now
+			if ANIM_LOG then printf("[tactical_cam] hands busy: first person") end
+			set_flags(aiming, covered, true)
+		end
+	elseif animating then
+		anim_end_at = anim_end_at or (now + ANIM_LEAVE_MS)
+		if now >= anim_end_at then
+			anim_since, anim_end_at = nil, nil
+			if ANIM_LOG then printf("[tactical_cam] hands free: tactical") end
+			set_flags(aiming, covered, false)
+		end
+	end
+	if animating and anim_since and now - anim_since > ANIM_MAX_MS and not hands_busy() then
 		anim_since, anim_end_at = nil, nil
 		set_flags(aiming, covered, false)
 	end
