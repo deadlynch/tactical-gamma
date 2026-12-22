@@ -34,7 +34,7 @@ In first person, **wheel back** goes out to over the shoulder (1 m) and **wheel 
 | **mouse left/right** | turn; the camera orbits with your view |
 | **mouse up/down** | orbits the camera vertically: back = lower, down to below your head looking up (-35°, never into the ground); forward = almost straight down (85°) |
 | **use key (F)** | acts on the nearest target within 2.5 m (marked `[F]`): picks up a loose item, loots a stalker or mutant corpse, opens a box, or talks to a stalker |
-| **middle mouse** | pings the enemy under the screen centre (also while aiming or looking through binoculars) |
+| **middle mouse** | pings the enemy under the screen centre, in every perspective including first person |
 | *(screen centre `+`)* | the crosshair: your character's head and weapon follow whatever is under it, and **hip fire** (left mouse without aiming) goes there |
 | **right mouse (aim)** | switches to normal first-person aiming; releasing the aim returns to the view you had (works with hold and toggle aim) |
 | **F6** | first person ↔ last outside view |
@@ -50,12 +50,12 @@ Any outside view steps aside for first person, and returns by itself, when:
 
 ### Enemy ping
 
-Point the screen centre at an enemy and press the **middle mouse** button. It works in any outside view, and in first person while aiming or using binoculars.
+Point the screen centre at an enemy and press the **middle mouse** button. It works in every perspective: the outside views, and first person (plain, aiming or through binoculars).
 
 - `v Name  34 m` appears over the target: red for hostile stalkers, orange for mutants.
 - Only enemies **your character can see** can be pinged (`db.actor:see`), so there is no marking through walls.
 - The mark follows the target while you see it, then stays at the last known position. It lasts 30 s and fades over the last 10 s. Up to 8 marks, oldest dropped first.
-- In an outside view, or while aiming, the middle mouse pings instead of the G.A.M.M.A. Close Quarter Combat quick melee. Elsewhere quick melee works as usual.
+- G.A.M.M.A. Close Quarter Combat puts **quick melee** on the middle mouse too. While it stays there, the ping wins and quick melee is silenced. **Move quick melee to another key** in *Options → Controls* (a side mouse button works well) and both work everywhere. The change applies right away, no restart needed.
 
 ### Buildings and tunnels
 
@@ -91,7 +91,7 @@ Untick or remove the mod in MO2. Nothing is stored in your saves, so they keep w
 
 - **Required:** demonized's modded exes (GAMMA already has them).
 - **FDDA Redone** (part of GAMMA): eating, bandaging and the other FDDA actions switch to first person. Without it, reloads still do.
-- **G.A.M.M.A. Close Quarter Combat** (part of GAMMA): its middle-mouse quick melee is paused while you ping. Without it, the middle mouse just pings.
+- **G.A.M.M.A. Close Quarter Combat** (part of GAMMA): its quick melee shares the middle mouse with the ping. Rebind quick melee to keep both (see [Enemy ping](#enemy-ping)).
 - Other camera mods that also move the player camera (third-person or freecam mods) may fight with this one. Use one at a time.
 - Tested on G.A.M.M.A. 0.9.5.1.
 
@@ -150,7 +150,7 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 - **Labels:** `level.iterate_nearest` scans every 300 ms; positions are projected each frame with `game.world2ui` onto a HUD window (`configs/ui/tactical_cam.xml`). If that file is not visible (for example, it was added while the game was running), labels turn off instead of crashing.
 - **Use key:** the engine's use ray starts at the camera, which looks at the actor, so it never hits loot. The script takes items with `db.actor:take_item`, opens stalker corpses with `ui_inventory.start("loot", corpse)` and boxes and mutant corpses with `obj:use(db.actor)`. For dialogs, calling `use()` or `run_talk_dialog` by hand opened the loot screen or nothing, so the script turns your character to the NPC's head, switches to first person and presses the real use key (`level.press_action`) three frames later; the engine then follows its normal path.
 - **Busy hands:** polled every frame, since animation names differ per weapon and FDDA's motions fire no HUD animation callback: the active weapon in reload state (`get_state() == 7`) or FDDA Redone's action queue running (`lam2.is_running()`, looked up once and skipped when the mod is absent).
-- **Ping:** the enemy closest to the screen-centre ray within the angle and range, seen by the actor; drawn on the same HUD window as the labels. `quickdraw.hit_key` is wrapped so quick melee stays quiet while the middle mouse pings.
+- **Ping:** the enemy closest to the screen-centre ray within the angle and range, seen by the actor; drawn on the same HUD window as the labels. The origin is the outside camera, or the real view (`device().cam_pos`/`cam_dir`) in first person. `quickdraw.hit_key` is wrapped: it does nothing while quick melee (`custom24`) is bound to the ping key.
 
 ## Known limitations
 

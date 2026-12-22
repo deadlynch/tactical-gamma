@@ -760,12 +760,11 @@ local function zoomed()
 end
 
 local function on_key_press(dik)
+	-- ping in every perspective: from the outside camera, or from the real
+	-- view in first person (plain, aiming or binoculars)
 	if dik == PING_KEY and db.actor and db.actor:alive() and actor_menu.is_hud_free() then
-		local tactical = active and not suspended()
-		if tactical or zoomed() then
-			ping(tactical)
-			return
-		end
+		ping(active and not suspended())
+		return
 	end
 	if active and not suspended() and dik_to_bind(dik) == key_bindings.kUSE
 		and db.actor and db.actor:alive() and actor_menu.is_hud_free() then
@@ -836,14 +835,16 @@ local function actor_on_net_destroy()
 end
 
 -- G.A.M.M.A. Close Quarter Combat puts quick melee on the middle mouse
--- (quickdraw.hit_key). In the tactical view and while aiming that button
--- pings instead.
+-- (quickdraw.hit_key, bind custom24). The middle mouse pings in every
+-- perspective, so quick melee is silenced only while it is still bound to the
+-- ping key; rebind it (Options > Controls) and it works everywhere.
 local function wrap_quick_melee()
 	local ok, qd = pcall(function() return quickdraw end)
 	if not (ok and qd and qd.hit_key) or qd.__tactical_wrapped then return end
 	local orig = qd.hit_key
 	qd.hit_key = function(...)
-		if (active and not suspended()) or zoomed() then return end
+		local ok, melee_dik = pcall(bind_to_dik, key_bindings.kCUSTOM24)
+		if ok and melee_dik == PING_KEY then return end
 		return orig(...)
 	end
 	qd.__tactical_wrapped = true
