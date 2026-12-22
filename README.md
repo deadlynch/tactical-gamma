@@ -46,7 +46,8 @@ Any outside view steps aside for first person, and returns by itself, when:
 - you **aim** (right mouse);
 - map geometry **hides your character** from the camera (see below);
 - your **hands are busy**: reloading (any weapon type), or an FDDA Redone action such as eating, drinking, bandaging, backpack, headgear, skinning or item pickup;
-- you **talk** to someone: your character turns to the NPC, the dialog opens in first person, and the outside view returns when it ends.
+- you **talk** to someone: your character turns to the NPC, the dialog opens in first person, and the outside view returns when it ends;
+- you **loot a stalker corpse**: your character turns to the body and the search (with FDDA Redone's animation) happens in first person; the outside view returns when you close the inventory.
 
 ### Enemy ping
 
@@ -148,7 +149,7 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 - **Over the shoulder:** the pivot blends from 0.3 m above the chest and 0.55 m to the right (close) to 0.8 m above and centred (far); the camera looks along the view, so the character sits left of the `+`.
 - **Buildings:** a `ray_pick` limited to static geometry (`rq_target.rqtStatic`) runs from the chest to the camera position; NPCs, items and the actor never block it. "Covered" suspends the outside view the same way aiming does.
 - **Labels:** `level.iterate_nearest` scans every 300 ms; positions are projected each frame with `game.world2ui` onto a HUD window (`configs/ui/tactical_cam.xml`). If that file is not visible (for example, it was added while the game was running), labels turn off instead of crashing.
-- **Use key:** the engine's use ray starts at the camera, which looks at the actor, so it never hits loot. The script takes items with `db.actor:take_item`, opens stalker corpses with `ui_inventory.start("loot", corpse)` and boxes and mutant corpses with `obj:use(db.actor)`. For dialogs, calling `use()` or `run_talk_dialog` by hand opened the loot screen or nothing, so the script turns your character to the NPC's head, switches to first person and presses the real use key (`level.press_action`) three frames later; the engine then follows its normal path.
+- **Use key:** the engine's use ray starts at the camera, which looks at the actor, so it never hits loot. The script takes items with `db.actor:take_item` and opens boxes and mutant corpses with `obj:use(db.actor)`. For stalkers, alive or dead, calls by hand failed: `use()` or `run_talk_dialog` opened the loot screen or nothing, and `ui_inventory.start("loot", corpse)` did nothing with FDDA Redone's body search in the chain. So the script turns your character to the NPC's head (or the corpse's chest), switches to first person and presses the real use key (`level.press_action`) three frames later; the engine then follows its normal path, FDDA animation included.
 - **Busy hands:** polled every frame, since animation names differ per weapon and FDDA's motions fire no HUD animation callback: the active weapon in reload state (`get_state() == 7`) or FDDA Redone's action queue running (`lam2.is_running()`, looked up once and skipped when the mod is absent).
 - **Ping:** the enemy closest to the screen-centre ray within the angle and range, seen by the actor; drawn on the same HUD window as the labels. The origin is the outside camera, or the real view (`device().cam_pos`/`cam_dir`) in first person. `quickdraw.hit_key` is wrapped: it does nothing while quick melee (`custom24`) is bound to the ping key.
 

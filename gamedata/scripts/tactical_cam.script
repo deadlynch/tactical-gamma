@@ -508,15 +508,17 @@ local function use_nearest()
 	elseif t.kind == "box" or t.kind == "mutant" then
 		-- the object's use callback: box inventory / mutant loot
 		pcall(function() o:use(db.actor) end)
-	elseif t.kind == "npc" then
-		-- Let the engine start the dialog its own way: turn to the NPC's head,
-		-- drop to first person, and a few frames later press the use key for
-		-- real (calling use()/run_talk_dialog by hand opened loot or nothing).
-		if not (o:alive() and o:relation(db.actor) ~= game_object.enemy and o:is_talk_enabled()) then
+	else
+		-- stalkers, alive (talk) or dead (loot): let the engine do it its own
+		-- way. Turn to the body, drop to first person, and a few frames later
+		-- press the use key for real. Calling use()/run_talk_dialog opened loot
+		-- or nothing, and ui_inventory.start from here does nothing with FDDA's
+		-- body search in the chain.
+		if t.kind == "npc" and not (o:alive() and o:relation(db.actor) ~= game_object.enemy and o:is_talk_enabled()) then
 			return false
 		end
 		local eye  = db.actor:bone_position("bip01_head")
-		local head = o:bone_position("bip01_head")
+		local head = o:bone_position(t.kind == "npc" and "bip01_head" or "bip01_spine1")
 		local d    = vector():set(head.x - eye.x, head.y - eye.y, head.z - eye.z)
 		if d:magnitude() > 0.05 then
 			d:normalize()
@@ -526,8 +528,6 @@ local function use_nearest()
 		talk_since = time_global()
 		set_flags(aiming, covered, nil, true)
 		talk_press = { id = o:id(), frames = 3 }
-	else
-		ui_inventory.start("loot", o)
 	end
 	use_target = nil
 	last_scan = 0   -- rescan next frame
@@ -741,8 +741,9 @@ local function actor_on_update()
 				talk_release = true
 			end
 		end
-		-- give the dialog half a second to start before watching for its end
-		if talking and time_global() - (talk_since or 0) > 500 and not db.actor:is_talking() then
+		-- give the dialog or loot half a second to start before watching for its end
+		if talking and time_global() - (talk_since or 0) > 500 and not db.actor:is_talking()
+			and actor_menu.is_hud_free() then
 			set_flags(aiming, covered, nil, false)
 		end
 		if not suspended() then
