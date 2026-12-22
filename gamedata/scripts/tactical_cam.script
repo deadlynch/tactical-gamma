@@ -6,8 +6,14 @@
 --   mouse up/down orbits the camera around a point above the head; the
 --   actor's head and weapon follow whatever is at the centre of the screen
 --   (an invisible crosshair), so aiming starts already on target
---   loose items and stalker corpses nearby get a name label
---   the use key (F) takes the nearest one within reach, no aiming needed
+--   loose items, corpses and friendly/neutral stalkers nearby get a name
+--   label; the use key (F) acts on the nearest one within reach, no aiming
+--   needed: pick up, loot (stalker or mutant), open a box, talk
+--   middle mouse pings the enemy under the screen centre (only one your
+--   character can see), in the tactical view or while aiming / using
+--   binoculars; the mark stays at its last known position for a while
+--   reloading, eating, bandaging and other hand animations play in first
+--   person and return to the tactical view when they end
 --   when map geometry hides the actor from the camera (roofs, tunnels),
 --   first person takes over until the view is clear again
 -- The actor keeps walking with WASD and turning with the mouse; the camera
@@ -34,6 +40,20 @@ local MAX_LABELS  = 24
 local SCAN_MS     = 300    -- how often the surroundings are scanned
 local USE_RANGE   = 2.5    -- metres: the use key takes loot this close
 
+-- enemy ping
+local PING_KEY      = DIK_keys.MOUSE_3
+local PING_RANGE    = 150    -- metres
+local PING_ANGLE    = 0.08   -- share of the field of view around the screen centre that
+                             -- still counts (about 5 deg normally, less through a scope)
+local PING_MS       = 30000  -- a mark lasts this long
+local PING_FADE_MS  = 10000  -- ...fading out over its last part
+local MAX_PINGS     = 8
+
+-- hand animations
+local ANIM_LEAVE_MS = 400    -- back to tactical this long after the animation ends
+local ANIM_MAX_MS   = 20000  -- safety: never stay in first person longer for one action
+local ANIM_LOG      = false  -- log animation names (to tune the filter)
+
 -- cover: first person while the camera cannot see the actor
 local COVER_CHECK_MS = 100   -- how often the line of sight is tested
 local COVER_ENTER_MS = 300   -- blocked this long -> first person
@@ -42,6 +62,13 @@ local COVER_LEAVE_MS = 700   -- clear this long   -> tactical again
 local active  = false
 local aiming  = false     -- tactical view suspended while aiming down sights
 local covered = false     -- ...or while geometry hides the actor from the camera
+local animating = false   -- ...or while a first-person action plays (reload, eat, bandage)
+local anim_since, anim_end_at
+local talking = false     -- ...or during a conversation
+local talk_since
+local talk_press          -- { id, frames } : press the use key in first person soon
+local talk_release        -- release the use key next frame
+local set_flags           -- defined further down, used by the use key
 local cover_checked, blocked_since, clear_since = 0, nil, nil
 local dist    = 18        -- orbit distance (wheel)
 local orbit   = PITCH     -- orbit angle (mouse up/down)
@@ -185,6 +212,12 @@ function TacticalLabels:__init() super()
 		st:Show(false)
 		self.pool[i] = st
 	end
+	self.pings = {}
+	for i = 1, MAX_PINGS do
+		local st = xml:InitStatic("label", self)
+		st:Show(false)
+		self.pings[i] = st
+	end
 end
 
 local labels_wnd
@@ -229,6 +262,15 @@ local function scan()
 			end
 		elseif IsStalker(obj) and not obj:alive() then
 			found[#found + 1] = { id = obj:id(), text = obj:character_name(), kind = "corpse", yoff = 0.6 }
+		elseif IsStalker(obj) and obj:alive() and obj:relation(db.actor) ~= game_object.enemy
+			and obj:is_talk_enabled() then
+			found[#found + 1] = { id = obj:id(), text = obj:character_name(), kind = "npc", yoff = 2.0 }
+		elseif IsMonster(obj) and not obj:alive() then
+			found[#found + 1] = { id = obj:id(), text = "Mutant", kind = "mutant", yoff = 0.5 }
+		elseif IsInvbox(obj) then
+			-- boxes only get a label as the [F] target, so they stay discreet.
+			-- Unknown stashes are empty until you get their tip, so this gives nothing away.
+			found[#found + 1] = { id = obj:id(), text = "Box", kind = "box", yoff = 0.6, near_only = true }
 		end
 	end)
 	for _, t in ipairs(found) do
@@ -241,18 +283,24 @@ end
 
 local labels_missing   -- the layout file is not visible (e.g. added while the game ran)
 
-local function update_labels()
-	if labels_missing then return end
+-- Creates the HUD window on first use; false if the layout file is missing.
+local function ensure_labels_wnd()
+	if labels_missing then return false end
 	if not labels_wnd then
 		-- a missing UI xml is a fatal engine error, so check first
 		if not getFS():exist("$game_config$", "ui\\tactical_cam.xml") then
 			labels_missing = true
-			printf("! [tactical_cam] ui\\tactical_cam.xml not found: loot labels off (restart the game)")
-			return
+			printf("! [tactical_cam] ui\\tactical_cam.xml not found: labels off (restart the game)")
+			return false
 		end
 		labels_wnd = TacticalLabels()
 		get_hud():AddDialogToRender(labels_wnd)
 	end
+	return true
+end
+
+local function update_labels()
+	if not ensure_labels_wnd() then return end
 	if not actor_menu.is_hud_free() then return hide_labels() end
 
 	local now = time_global()
@@ -280,7 +328,7 @@ local function update_labels()
 		if o and not (t.kind == "item" and o:parent()) then
 			local p  = o:position()
 			local sp = game.world2ui(vector():set(p.x, p.y + t.yoff, p.z), false)
-			if sp.x >= 0 and sp.y >= 0 then
+			if sp.x >= 0 and sp.y >= 0 and (t == use_target or not t.near_only) then
 				n = n + 1
 				local st = labels_wnd.pool[n]
 				local d  = p:distance_to(here)
@@ -289,7 +337,10 @@ local function update_labels()
 				if t == use_target then
 					tc:SetText(use_prefix() .. t.text)
 					tc:SetTextColor(GetARGB(255, 255, 255, 255))
-				elseif t.kind == "corpse" then
+				elseif t.kind == "npc" then
+					tc:SetText(t.text)
+					tc:SetTextColor(GetARGB(a, 150, 230, 150))
+				elseif t.kind == "corpse" or t.kind == "mutant" then
 					tc:SetText(t.text)
 					tc:SetTextColor(GetARGB(a, 205, 140, 130))
 				else
@@ -304,6 +355,103 @@ local function update_labels()
 	for i = n + 1, MAX_LABELS do labels_wnd.pool[i]:Show(false) end
 end
 
+------------------------------------------------------------------------
+-- Enemy ping
+------------------------------------------------------------------------
+local pings = {}   -- id -> { pos = last known position, name, monster, t = time pinged }
+
+local function is_enemy(o)
+	if not (o and o:alive()) or o:id() == 0 then return false end
+	if IsMonster(o) then return true end
+	return IsStalker(o) and o:relation(db.actor) == game_object.enemy
+end
+
+local function ping_name(o)
+	if IsMonster(o) then return "Mutant", true end
+	return o:character_name(), false
+end
+
+-- The enemy nearest to the screen-centre ray, within PING_ANGLE, that your
+-- character actually sees (no marking through walls).
+local function ping(tactical)
+	local cam, dir
+	if tactical then
+		local target = pivot()
+		cam = cam_position(target)
+		dir = vector():set(target.x - cam.x, target.y - cam.y, target.z - cam.z)
+		if dir:magnitude() < 0.01 then return end
+		dir:normalize()
+	else
+		-- aiming or binoculars: the real view
+		cam = device().cam_pos
+		dir = device().cam_dir
+	end
+
+	local fov = device().fov or 67
+	local best, best_cos = nil, math.cos(math.rad(math.max(0.5, fov * PING_ANGLE)))
+	level.iterate_nearest(db.actor:position(), PING_RANGE, function(o)
+		if is_enemy(o) and db.actor:see(o) then
+			local p  = o:position()
+			local to = vector():set(p.x - cam.x, p.y + 1.2 - cam.y, p.z - cam.z):normalize()
+			local c  = to.x * dir.x + to.y * dir.y + to.z * dir.z
+			if c > best_cos then best, best_cos = o, c end
+		end
+	end)
+	if not best then return end
+
+	local count = 0
+	for _ in pairs(pings) do count = count + 1 end
+	if not pings[best:id()] and count >= MAX_PINGS then
+		-- drop the oldest mark
+		local old_id, old_t
+		for id, pg in pairs(pings) do
+			if not old_t or pg.t < old_t then old_id, old_t = id, pg.t end
+		end
+		pings[old_id] = nil
+	end
+	local name, monster = ping_name(best)
+	pings[best:id()] = { pos = best:position(), name = name, monster = monster, t = time_global() }
+end
+
+local function update_pings()
+	if not next(pings) then
+		if labels_wnd then for i = 1, MAX_PINGS do labels_wnd.pings[i]:Show(false) end end
+		return
+	end
+	if not ensure_labels_wnd() then return end
+	if not actor_menu.is_hud_free() then
+		for i = 1, MAX_PINGS do labels_wnd.pings[i]:Show(false) end
+		return
+	end
+	local now, here, n = time_global(), db.actor:position(), 0
+	for id, pg in pairs(pings) do
+		local o = level.object_by_id(id)
+		if not o or not o:alive() or now - pg.t > PING_MS then
+			pings[id] = nil
+		else
+			-- follow it while your character sees it, else keep the last known spot
+			if db.actor:see(o) then pg.pos = o:position() end
+			local sp = game.world2ui(vector():set(pg.pos.x, pg.pos.y + 2.1, pg.pos.z), false)
+			if sp.x >= 0 and sp.y >= 0 and n < MAX_PINGS then
+				n = n + 1
+				local left = PING_MS - (now - pg.t)
+				local a  = left < PING_FADE_MS and math.floor(60 + 195 * left / PING_FADE_MS) or 255
+				local st = labels_wnd.pings[n]
+				local tc = st:TextControl()
+				tc:SetText(string.format("v %s  %d m", pg.name, math.floor(pg.pos:distance_to(here))))
+				if pg.monster then
+					tc:SetTextColor(GetARGB(a, 255, 150, 40))
+				else
+					tc:SetTextColor(GetARGB(a, 255, 60, 50))
+				end
+				st:SetWndPos(vector2():set(sp.x - 150, sp.y - 9))
+				st:Show(true)
+			end
+		end
+	end
+	for i = n + 1, MAX_PINGS do labels_wnd.pings[i]:Show(false) end
+end
+
 -- The engine's use ray starts at the camera, which looks at the actor from
 -- above, so it never hits the loot. Take it directly instead.
 local function use_nearest()
@@ -314,6 +462,27 @@ local function use_nearest()
 	if t.kind == "item" then
 		if o:parent() then return false end
 		db.actor:take_item(o)
+	elseif t.kind == "box" or t.kind == "mutant" then
+		-- the object's use callback: box inventory / mutant loot
+		pcall(function() o:use(db.actor) end)
+	elseif t.kind == "npc" then
+		-- Let the engine start the dialog its own way: turn to the NPC's head,
+		-- drop to first person, and a few frames later press the use key for
+		-- real (calling use()/run_talk_dialog by hand opened loot or nothing).
+		if not (o:alive() and o:relation(db.actor) ~= game_object.enemy and o:is_talk_enabled()) then
+			return false
+		end
+		local eye  = db.actor:bone_position("bip01_head")
+		local head = o:bone_position("bip01_head")
+		local d    = vector():set(head.x - eye.x, head.y - eye.y, head.z - eye.z)
+		if d:magnitude() > 0.05 then
+			d:normalize()
+			-- view yaw is minus the heading; positive pitch looks down
+			db.actor:set_actor_direction(-d:getH(), -math.asin(d.y), 0)
+		end
+		talk_since = time_global()
+		set_flags(aiming, covered, nil, true)
+		talk_press = { id = o:id(), frames = 3 }
 	else
 		ui_inventory.start("loot", o)
 	end
@@ -350,7 +519,7 @@ local function camera_blocked()
 end
 
 local function suspended()
-	return aiming or covered
+	return aiming or covered or animating or talking
 end
 
 local function engage()
@@ -367,6 +536,9 @@ end
 
 local function reset_cover()
 	covered, cover_checked, blocked_since, clear_since = false, 0, nil, nil
+	animating, anim_since, anim_end_at = false, nil, nil
+	talking = false
+	talk_press, talk_release = nil, false
 end
 
 local function set_active(on)
@@ -384,9 +556,11 @@ local function set_active(on)
 end
 
 -- Change aiming/covered and switch cameras only when "suspended" flips.
-local function set_flags(new_aiming, new_covered)
+function set_flags(new_aiming, new_covered, new_animating, new_talking)
 	local before = suspended()
 	aiming, covered = new_aiming, new_covered
+	if new_animating ~= nil then animating = new_animating end
+	if new_talking ~= nil then talking = new_talking end
 	local after = suspended()
 	if active and before ~= after then
 		if after then disengage() else engage() end
@@ -399,6 +573,51 @@ end
 
 local function actor_on_weapon_zoom_out()
 	if active then set_flags(false, covered) end
+end
+
+-- Hand animations are first-person only (the body seen from outside has no
+-- eating or bandaging animation), so those actions switch to first person.
+-- Script motions (no item: FDDA consumables, bandages...) always count.
+local ACTION_ANIMS = { "reload", "anm_use", "anm_eat", "anm_drink", "anm_bandage", "anm_heal", "anm_inject", "anm_unjam", "anm_switch" }
+
+local function is_action_anim(name, item)
+	if not item then return true end
+	name = string.lower(name or "")
+	for _, pat in ipairs(ACTION_ANIMS) do
+		if string.find(name, pat, 1, true) then return true end
+	end
+	return false
+end
+
+local function actor_on_hud_animation_play(anm_table, item)
+	if not active then return end
+	local name = anm_table and anm_table.anm_name or "?"
+	if ANIM_LOG then
+		printf("[tactical_cam] hud anim play: %s | item %s", name, item and item:section() or "none")
+	end
+	if is_action_anim(name, item) then
+		anim_since, anim_end_at = time_global(), nil
+		if not animating then set_flags(aiming, covered, true) end
+	elseif animating and string.find(name, "anm_idle", 1, true) then
+		anim_end_at = anim_end_at or (time_global() + ANIM_LEAVE_MS)
+	end
+end
+
+local function actor_on_hud_animation_end(item, section, motion)
+	if not (active and animating) then return end
+	if ANIM_LOG then printf("[tactical_cam] hud anim end: %s | %s", tostring(motion), tostring(section)) end
+	if is_action_anim(motion, item) then
+		anim_end_at = time_global() + ANIM_LEAVE_MS
+	end
+end
+
+local function update_anim()
+	if not animating then return end
+	local now = time_global()
+	if (anim_end_at and now >= anim_end_at) or (anim_since and now - anim_since > ANIM_MAX_MS) then
+		anim_since, anim_end_at = nil, nil
+		set_flags(aiming, covered, false)
+	end
 end
 
 local function update_cover()
@@ -424,15 +643,46 @@ local function actor_on_update()
 	if active then
 		if not db.actor:alive() then return set_active(false) end
 		update_cover()
+		update_anim()
+		if talk_release then
+			talk_release = false
+			level.release_action(bind_to_dik(key_bindings.kUSE))
+		end
+		if talk_press then
+			talk_press.frames = talk_press.frames - 1
+			if talk_press.frames <= 0 then
+				talk_press = nil
+				talk_since = time_global()
+				level.press_action(bind_to_dik(key_bindings.kUSE))
+				talk_release = true
+			end
+		end
+		-- give the dialog half a second to start before watching for its end
+		if talking and time_global() - (talk_since or 0) > 500 and not db.actor:is_talking() then
+			set_flags(aiming, covered, nil, false)
+		end
 		if not suspended() then
 			level_pitch()
 			place()
 			update_labels()
 		end
 	end
+	if db.actor:alive() then update_pings() end
+end
+
+-- aiming down sights or looking through binoculars (both count as zoom)
+local function zoomed()
+	return axr_main and axr_main.weapon_is_zoomed and true or false
 end
 
 local function on_key_press(dik)
+	if dik == PING_KEY and db.actor and db.actor:alive() and actor_menu.is_hud_free() then
+		local tactical = active and not suspended()
+		if tactical or zoomed() then
+			ping(tactical)
+			return
+		end
+	end
 	if active and not suspended() and dik_to_bind(dik) == key_bindings.kUSE
 		and db.actor and db.actor:alive() and actor_menu.is_hud_free() then
 		use_nearest()
@@ -457,13 +707,31 @@ end
 local function actor_on_net_destroy()
 	if active then set_active(false) end
 	destroy_labels()
+	pings = {}
+end
+
+-- G.A.M.M.A. Close Quarter Combat puts quick melee on the middle mouse
+-- (quickdraw.hit_key). In the tactical view and while aiming that button
+-- pings instead.
+local function wrap_quick_melee()
+	local ok, qd = pcall(function() return quickdraw end)
+	if not (ok and qd and qd.hit_key) or qd.__tactical_wrapped then return end
+	local orig = qd.hit_key
+	qd.hit_key = function(...)
+		if (active and not suspended()) or zoomed() then return end
+		return orig(...)
+	end
+	qd.__tactical_wrapped = true
 end
 
 function on_game_start()
+	wrap_quick_melee()
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	RegisterScriptCallback("on_key_press", on_key_press)
 	RegisterScriptCallback("on_mouse_wheel", on_mouse_wheel)
 	RegisterScriptCallback("actor_on_net_destroy", actor_on_net_destroy)
 	RegisterScriptCallback("actor_on_weapon_zoom_in", actor_on_weapon_zoom_in)
 	RegisterScriptCallback("actor_on_weapon_zoom_out", actor_on_weapon_zoom_out)
+	RegisterScriptCallback("actor_on_hud_animation_play", actor_on_hud_animation_play)
+	RegisterScriptCallback("actor_on_hud_animation_end", actor_on_hud_animation_end)
 end

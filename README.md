@@ -13,11 +13,30 @@ It is a single Lua script, with no engine changes and no new assets.
 | **WASD** | walk as usual; the camera stays behind and above |
 | **mouse left/right** | turn; the camera orbits with your view |
 | **mouse up/down** | orbits the camera vertically: back = down behind your character (3°), forward = almost straight down (85°) |
-| **use key (F)** | takes the nearest loot within 2.5 m (marked `[F]`): picks up a loose item or opens a corpse's loot |
+| **use key (F)** | acts on the nearest target within 2.5 m (marked `[F]`): picks up a loose item, loots a stalker or mutant corpse, opens a box, or talks to a stalker |
+| **middle mouse** | pings the enemy under the screen centre (also while aiming or looking through binoculars) |
 | *(screen centre)* | an invisible crosshair: your character's head and weapon follow whatever is at the centre of the screen |
 | **right mouse (aim)** | switches to normal first-person aiming; releasing the aim returns to the tactical view (works with hold and toggle aim) |
 
 The tactical view turns itself off when you die or leave the game.
+
+### First person when it matters
+
+The tactical view steps aside and returns by itself when:
+
+- you **aim** (right mouse);
+- map geometry **hides your character** from the camera (see below);
+- a **hand animation** plays: reloading, eating, drinking, bandaging, using items (*experimental*);
+- you **talk** to someone: your character turns to the NPC, the dialog opens in first person, and the tactical view returns when it ends.
+
+### Enemy ping
+
+Point the screen centre at an enemy and press the **middle mouse** button. It works in the tactical view and while aiming or using binoculars, in any mode (*experimental*).
+
+- `v Name  34 m` appears over the target: red for hostile stalkers, orange for mutants.
+- Only enemies **your character can see** can be pinged (`db.actor:see`), so there is no marking through walls.
+- The mark follows the target while you see it, then stays at the last known position. It lasts 30 s and fades over the last 10 s. Up to 8 marks, oldest dropped first.
+- While the tactical view is on, or while aiming, the middle mouse pings instead of the G.A.M.M.A. Close Quarter Combat quick melee. Elsewhere quick melee works as usual.
 
 ### Buildings and tunnels
 
@@ -25,9 +44,9 @@ When map geometry hides your character from the camera (a roof, a floor above, a
 
 ### Loot labels
 
-Within 5 m, loose items (light yellow) and stalker corpses (pale red) get a floating name label that fades with distance. The nearest one within reach turns white with the use key in front: `[F] Knife`.
+Within 5 m, loose items (light yellow), stalker and mutant corpses (pale red) and friendly or neutral stalkers you can talk to (light green) get a floating name label that fades with distance. The nearest one within reach turns white with the use key in front: `[F] Knife`.
 
-Inventory boxes are left out on purpose, because Anomaly's hidden stashes are boxes too and a label would give them away. Thrown bolts are skipped.
+Boxes and stashes get a label only as the `[F]` target, so they stay discreet. An unknown stash is empty until you get its tip, so this gives nothing away. Mutant corpses and boxes are *experimental*. Thrown bolts are skipped.
 
 ## Requirements
 
@@ -60,6 +79,12 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 | `USE_RANGE` | `2.5` | metres: the use key takes loot this close |
 | `COVER_CHECK_MS` | `100` | how often the camera's line of sight is tested |
 | `COVER_ENTER_MS` / `COVER_LEAVE_MS` | `300` / `700` | blocked / clear this long before switching |
+| `PING_KEY` | `DIK_keys.MOUSE_3` | ping key |
+| `PING_RANGE` | `150` | metres |
+| `PING_ANGLE` | `0.08` | share of the field of view around the centre that still counts |
+| `PING_MS` / `PING_FADE_MS` | `30000` / `10000` | mark lifetime / fade-out |
+| `ANIM_LEAVE_MS` | `400` | back to tactical this long after a hand animation |
+| `ANIM_LOG` | `false` | log HUD animation names, to tune the filter |
 
 ## How it works
 
@@ -70,7 +95,9 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 - **Aim:** `actor_on_weapon_zoom_in` suspends the custom camera; `actor_on_weapon_zoom_out` restores it.
 - **Buildings:** a `ray_pick` limited to static geometry (`rq_target.rqtStatic`) runs from the chest to the camera position; NPCs, items and the actor never block it. "Covered" suspends the tactical view the same way aiming does.
 - **Labels:** `level.iterate_nearest` scans every 300 ms; positions are projected each frame with `game.world2ui` onto a HUD window (`configs/ui/tactical_cam.xml`). If that file is not visible (for example, it was added while the game was running), labels turn off instead of crashing.
-- **Use key:** the engine's use ray starts at the camera, which looks at the actor, so it never hits loot. The script takes items with `db.actor:take_item` and opens corpses with `ui_inventory.start("loot", corpse)`.
+- **Use key:** the engine's use ray starts at the camera, which looks at the actor, so it never hits loot. The script takes items with `db.actor:take_item`, opens stalker corpses with `ui_inventory.start("loot", corpse)` and boxes and mutant corpses with `obj:use(db.actor)`. For dialogs, calling `use()` or `run_talk_dialog` by hand opened the loot screen or nothing, so the script turns your character to the NPC's head, switches to first person and presses the real use key (`level.press_action`) three frames later; the engine then follows its normal path.
+- **Hand animations:** `actor_on_hud_animation_play` / `_end`, filtered to reload, use and script motions (FDDA consumables have no item); idle, walk, show and hide animations are ignored.
+- **Ping:** the enemy closest to the screen-centre ray within the angle and range, seen by the actor; drawn on the same HUD window as the labels. `quickdraw.hit_key` is wrapped so quick melee stays quiet while the middle mouse pings.
 
 ## Known limitations
 
