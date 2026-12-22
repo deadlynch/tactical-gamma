@@ -5,7 +5,7 @@
 --   view was pointing; leaving the aim returns here
 --   mouse up/down orbits the camera around a point above the head; the
 --   actor's head and weapon follow whatever is at the centre of the screen
---   (an invisible crosshair), so aiming starts already on target
+--   (a small dot), so hip fire goes there and aiming starts on target
 --   loose items, corpses and friendly/neutral stalkers nearby get a name
 --   label; the use key (F) acts on the nearest one within reach, no aiming
 --   needed: pick up, loot (stalker or mutant), open a box, talk
@@ -21,17 +21,24 @@
 -- Uses level.set_cam_custom_position_direction from the modded exes.
 
 local KEY        = DIK_keys.DIK_F6
-local MIN_DIST   = 3      -- orbit distance from the actor's chest, metres
+local MIN_DIST   = 1      -- orbit distance from the actor's chest, metres
 local MAX_DIST   = 70
 local STEP       = 1.15   -- zoom factor per wheel notch
 local PITCH      = 55     -- starting orbit angle above the horizon, degrees
-local MIN_PITCH  = 3      -- lowest: almost level, behind the actor
+local MIN_PITCH  = -35    -- lowest: below the head looking up (kept above the ground)
 local MAX_PITCH  = 85     -- highest: almost straight down
 local PITCH_SENS = 1.0    -- orbit degrees per degree of mouse look
 local PIVOT_UP   = 0.8    -- the camera orbits and looks at a point this far above the
+local PIVOT_UP_NEAR = 0.3 -- ...lowered to this when zoomed in close (over the shoulder)
+local PIVOT_NEAR_DIST = 1.5   -- distance at which PIVOT_UP_NEAR applies
+local PIVOT_FAR_DIST  = 8     -- distance from which PIVOT_UP applies
+local SHOULDER_SIDE   = 0.55  -- zoomed in close the pivot moves this far to the right,
+                              -- fading to 0 at PIVOT_FAR_DIST: over the right shoulder
+local CAM_MIN_ABOVE_FEET = 0.4  -- the camera never goes lower than this above the feet
                           -- chest, so the screen centre passes over the head (third person)
-local AIM_DOWN   = 60     -- head/weapon pitch limits while in tactical view, degrees
-local AIM_UP     = 40
+local AIM_DOWN   = 70     -- head/weapon pitch limits while in tactical view, degrees
+local AIM_UP     = 70
+local SHOW_DOT   = true   -- small dot at the screen centre: where hip fire goes
 local SMOOTHING  = 3      -- engine camera smoothing (1 = none)
 
 -- loot labels
@@ -78,6 +85,22 @@ local saved_body          -- show_actor_body before we turned it on
 
 -- The engine skips the actor's body in first person; show_actor_body 2 draws
 -- body and weapon anyway, so the actor is visible from above.
+-- Hip fire leaves from the camera. With g_aimpos on, its direction follows
+-- the weapon; off, it goes to the screen centre, which is where the dot and
+-- the actor's head point. So g_aimpos is off while the tactical view is
+-- engaged and restored afterwards.
+local saved_aimpos
+local function hip_fire_to_centre(on)
+	if on then
+		local ok, v = pcall(function() return get_console():get_bool("g_aimpos") end)
+		saved_aimpos = ok and v or false
+		exec_console_cmd("g_aimpos 0")
+	elseif saved_aimpos ~= nil then
+		exec_console_cmd("g_aimpos " .. (saved_aimpos and "1" or "0"))
+		saved_aimpos = nil
+	end
+end
+
 local function show_body(on)
 	if on then
 		local ok, v = pcall(function() return get_console():get_integer("show_actor_body") end)
@@ -99,11 +122,6 @@ end
 -- smoothly; its sign is picked once against the body facing.
 local yaw_sign
 
--- what the camera orbits and looks at
-local function pivot()
-	local c = chest()
-	return vector():set(c.x, c.y + PIVOT_UP, c.z)
-end
 
 local function body_facing()
 	local f = db.actor:direction()
@@ -124,12 +142,25 @@ local function facing()
 	return vector():set(f.x, 0, f.z):normalize()
 end
 
+-- what the camera orbits and looks at. Close in it sits low and to the right
+-- (over the shoulder); far out it rises above the head and centres.
+local function pivot()
+	local c = chest()
+	local k = math.max(0, math.min(1, (dist - PIVOT_NEAR_DIST) / (PIVOT_FAR_DIST - PIVOT_NEAR_DIST)))
+	local f = facing()
+	local side = SHOULDER_SIDE * (1 - k)
+	-- right of the facing on the ground plane (x right, z forward)
+	return vector():set(c.x + f.z * side, c.y + PIVOT_UP_NEAR + (PIVOT_UP - PIVOT_UP_NEAR) * k, c.z - f.x * side)
+end
+
 local function cam_position(target)
 	local f    = facing()
 	local a    = math.rad(orbit)
 	local back = dist * math.cos(a)
 	local up   = dist * math.sin(a)
-	return vector():set(target.x - f.x * back, target.y + up, target.z - f.z * back)
+	-- below the pivot (looking up) the camera stops short of the ground
+	local floor = db.actor:position().y + CAM_MIN_ABOVE_FEET
+	return vector():set(target.x - f.x * back, math.max(floor, target.y + up), target.z - f.z * back)
 end
 
 -- Where the screen centre points: follow the camera ray through the chest to
@@ -218,6 +249,11 @@ function TacticalLabels:__init() super()
 		st:Show(false)
 		self.pings[i] = st
 	end
+	self.dot = xml:InitStatic("label", self)
+	self.dot:TextControl():SetText("+")
+	self.dot:TextControl():SetTextColor(GetARGB(200, 255, 255, 255))
+	self.dot:SetWndPos(vector2():set(512 - 150, 384 - 9))
+	self.dot:Show(false)
 end
 
 local labels_wnd
@@ -248,6 +284,7 @@ local function hide_labels()
 	use_target = nil
 	if not labels_wnd then return end
 	for i = 1, MAX_LABELS do labels_wnd.pool[i]:Show(false) end
+	labels_wnd.dot:Show(false)
 end
 
 local function scan()
@@ -301,6 +338,7 @@ end
 
 local function update_labels()
 	if not ensure_labels_wnd() then return end
+	labels_wnd.dot:Show(SHOW_DOT and actor_menu.is_hud_free())
 	if not actor_menu.is_hud_free() then return hide_labels() end
 
 	local now = time_global()
@@ -525,6 +563,7 @@ end
 local function engage()
 	pitch_primed = false
 	show_body(true)
+	hip_fire_to_centre(true)
 	place()
 end
 
@@ -532,6 +571,7 @@ local function disengage()
 	level.remove_cam_custom_position_direction()
 	hide_labels()
 	show_body(false)
+	hip_fire_to_centre(false)
 end
 
 local function reset_cover()
