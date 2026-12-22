@@ -1,9 +1,11 @@
 -- Tactical camera (prototype): an overhead view that follows the actor.
 --   F6          toggle (change KEY below)
 --   mouse wheel zoom in/out while it is on
---   aiming down sights drops to first person; leaving the aim returns here
---   mouse up/down orbits the camera: back = down behind the actor, forward = overhead
---   (the actor's head stays level; aiming gives the mouse back to the view)
+--   aiming down sights drops to first person, looking where the tactical
+--   view was pointing; leaving the aim returns here
+--   mouse up/down orbits the camera around a point above the head; the
+--   actor's head and weapon follow whatever is at the centre of the screen
+--   (an invisible crosshair), so aiming starts already on target
 --   loose items and stalker corpses nearby get a name label
 --   the use key (F) takes the nearest one within reach, no aiming needed
 --   when map geometry hides the actor from the camera (roofs, tunnels),
@@ -20,6 +22,10 @@ local PITCH      = 55     -- starting orbit angle above the horizon, degrees
 local MIN_PITCH  = 3      -- lowest: almost level, behind the actor
 local MAX_PITCH  = 85     -- highest: almost straight down
 local PITCH_SENS = 1.0    -- orbit degrees per degree of mouse look
+local PIVOT_UP   = 0.8    -- the camera orbits and looks at a point this far above the
+                          -- chest, so the screen centre passes over the head (third person)
+local AIM_DOWN   = 60     -- head/weapon pitch limits while in tactical view, degrees
+local AIM_UP     = 40
 local SMOOTHING  = 3      -- engine camera smoothing (1 = none)
 
 -- loot labels
@@ -40,6 +46,7 @@ local cover_checked, blocked_since, clear_since = 0, nil, nil
 local dist    = 18        -- orbit distance (wheel)
 local orbit   = PITCH     -- orbit angle (mouse up/down)
 local pitch_primed        -- false right after engaging: drop that frame's pitch
+local pitch_set   = 0     -- view pitch the script set last frame
 local saved_body          -- show_actor_body before we turned it on
 
 -- The engine skips the actor's body in first person; show_actor_body 2 draws
@@ -65,6 +72,12 @@ end
 -- smoothly; its sign is picked once against the body facing.
 local yaw_sign
 
+-- what the camera orbits and looks at
+local function pivot()
+	local c = chest()
+	return vector():set(c.x, c.y + PIVOT_UP, c.z)
+end
+
 local function body_facing()
 	local f = db.actor:direction()
 	f = vector():set(f.x, 0, f.z)
@@ -84,24 +97,6 @@ local function facing()
 	return vector():set(f.x, 0, f.z):normalize()
 end
 
--- Mouse up/down would tilt the actor's head and torso; outside the aim the
--- view pitch is held level. Aiming (right mouse) frees it again.
--- Mouse up/down would tilt the actor's view; instead its pitch change since the
--- last frame moves the orbit, and the view pitch goes back to level.
--- Pulling the mouse back looks down (positive pitch), which lowers the camera.
-local function level_pitch()
-	if not db.actor.set_actor_direction then return end
-	local d = db.actor:get_actor_direction()
-	if math.abs(d.y) > 0.0001 then
-		if pitch_primed then
-			orbit = orbit - math.deg(d.y) * PITCH_SENS
-			orbit = math.max(MIN_PITCH, math.min(MAX_PITCH, orbit))
-		end
-		db.actor:set_actor_direction(d.x, 0, d.z)
-	end
-	pitch_primed = true
-end
-
 local function cam_position(target)
 	local f    = facing()
 	local a    = math.rad(orbit)
@@ -110,8 +105,62 @@ local function cam_position(target)
 	return vector():set(target.x - f.x * back, target.y + up, target.z - f.z * back)
 end
 
+-- Where the screen centre points: follow the camera ray through the chest to
+-- what it hits behind the actor, and return the view pitch (radians, positive
+-- looks down) that looks at that point from the head.
+local function camera_aim_pitch()
+	local target = pivot()
+	local cam    = cam_position(target)
+	local dir    = vector():set(target.x - cam.x, target.y - cam.y, target.z - cam.z)
+	if dir:magnitude() < 0.01 then return 0 end
+	dir:normalize()
+
+	local RANGE = 300
+	local start = vector():set(target.x + dir.x * 0.3, target.y + dir.y * 0.3, target.z + dir.z * 0.3)
+	local pick  = ray_pick()
+	pick:set_position(start)
+	pick:set_direction(dir)
+	pick:set_range(RANGE)
+	pick:set_flags(rq_target.rqtStatic + rq_target.rqtObject)
+	pick:set_ignore_object(db.actor)
+	local d = RANGE
+	if pick:query() ~= false then
+		local hit = pick:get_distance()
+		if hit and hit > 0 then d = hit end
+	end
+	local point = vector():set(start.x + dir.x * d, start.y + dir.y * d, start.z + dir.z * d)
+
+	local eye  = db.actor:bone_position("bip01_head")
+	local look = vector():set(point.x - eye.x, point.y - eye.y, point.z - eye.z)
+	if look:magnitude() < 0.5 then return 0 end
+	look:normalize()
+	-- set_actor_direction takes positive pitch as looking down (found in game)
+	local p = -math.asin(look.y)
+	return math.max(-math.rad(AIM_UP), math.min(math.rad(AIM_DOWN), p))
+end
+
+-- Mouse up/down moves the orbit instead of the view: the pitch the mouse
+-- added since last frame (view pitch minus what we set) feeds the orbit, then
+-- the view pitch is set to point at the screen centre. Mouse back lowers the
+-- camera toward the actor's back; mouse forward raises it overhead.
+local function level_pitch()
+	if not db.actor.set_actor_direction then return end
+	local d = db.actor:get_actor_direction()
+	if pitch_primed then
+		local delta = d.y - pitch_set
+		if math.abs(delta) > 0.0001 then
+			orbit = orbit + math.deg(delta) * PITCH_SENS
+			orbit = math.max(MIN_PITCH, math.min(MAX_PITCH, orbit))
+		end
+	end
+	pitch_set = camera_aim_pitch()
+	db.actor:set_actor_direction(d.x, pitch_set, d.z)
+	pitch_primed = true
+end
+
+
 local function place()
-	local target = chest()
+	local target = pivot()
 	local cam  = cam_position(target)
 	local dir  = vector():set(target.x - cam.x, target.y - cam.y, target.z - cam.z):normalize()
 	-- the engine takes heading/pitch/bank angles, not a vector
@@ -285,7 +334,7 @@ end
 -- items and the actor's own body never block it.
 local function camera_blocked()
 	local target = chest()
-	local cam    = cam_position(target)
+	local cam    = cam_position(pivot())
 	local dir    = vector():set(cam.x - target.x, cam.y - target.y, cam.z - target.z)
 	local dist   = dir:magnitude()
 	if dist < 0.01 then return false end
