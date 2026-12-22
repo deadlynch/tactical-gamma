@@ -9,10 +9,10 @@ It is a single Lua script, with no engine changes and no new assets.
 | input | in tactical view |
 |---|---|
 | **F6** | toggle the tactical view on/off |
-| **mouse wheel** | zoom: forward = closer, back = farther (4–60 m) |
+| **mouse wheel** | zoom: forward = closer, back = farther (orbit distance 3–70 m) |
 | **WASD** | walk as usual; the camera stays behind and above |
 | **mouse left/right** | turn; the camera orbits with your view |
-| **mouse up/down** | ignored, so the head stays level |
+| **mouse up/down** | orbits the camera vertically, from low behind your back (3°) to almost straight down (85°); the character's head stays level |
 | **use key (F)** | takes the nearest loot within 2.5 m (marked `[F]`): picks up a loose item or opens a corpse's loot |
 | **right mouse (aim)** | switches to normal first-person aiming; releasing the aim returns to the tactical view (works with hold and toggle aim) |
 
@@ -46,9 +46,11 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 | constant | default | meaning |
 |---|---|---|
 | `KEY` | `DIK_keys.DIK_F6` | toggle key |
-| `MIN_HEIGHT` / `MAX_HEIGHT` | `4` / `60` | zoom limits, metres above the chest |
+| `MIN_DIST` / `MAX_DIST` | `3` / `70` | zoom limits: orbit distance from the chest, metres |
 | `STEP` | `1.15` | zoom factor per wheel notch |
-| `PITCH` | `55` | camera angle below the horizon, degrees |
+| `PITCH` | `55` | starting orbit angle above the horizon, degrees |
+| `MIN_PITCH` / `MAX_PITCH` | `3` / `85` | orbit angle limits |
+| `PITCH_SENS` | `1.0` | orbit degrees per degree of mouse look |
 | `SMOOTHING` | `3` | engine camera smoothing (1 = none) |
 | `LOOT_RADIUS` | `5` | metres around the actor that get loot labels |
 | `MAX_LABELS` | `24` | labels shown at most, nearest first |
@@ -60,7 +62,7 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 
 - **Camera:** placed every actor update with `level.set_cam_custom_position_direction`, behind and above the chest along the *view* yaw (`get_actor_direction`). Following the body facing made the camera jump, because the legs turn in steps.
 - **Visible actor:** first person does not render the body, so `show_actor_body 2` is set while the view is on and the previous value is restored afterwards.
-- **Level head:** outside the aim, the view pitch is reset to 0 each update.
+- **Orbit and level head:** outside the aim, each update reads the view pitch the mouse added since the last frame, moves the orbit angle by that much and resets the view pitch to 0. The camera sits at `distance` along that angle, behind the view yaw.
 - **Aim:** `actor_on_weapon_zoom_in` suspends the custom camera; `actor_on_weapon_zoom_out` restores it.
 - **Buildings:** a `ray_pick` limited to static geometry (`rq_target.rqtStatic`) runs from the chest to the camera position; NPCs, items and the actor never block it. "Covered" suspends the tactical view the same way aiming does.
 - **Labels:** `level.iterate_nearest` scans every 300 ms; positions are projected each frame with `game.world2ui` onto a HUD window (`configs/ui/tactical_cam.xml`). If that file is not visible (for example, it was added while the game was running), labels turn off instead of crashing.

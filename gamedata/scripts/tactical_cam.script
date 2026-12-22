@@ -2,7 +2,8 @@
 --   F6          toggle (change KEY below)
 --   mouse wheel zoom in/out while it is on
 --   aiming down sights drops to first person; leaving the aim returns here
---   mouse up/down is ignored (head stays level) except while aiming
+--   mouse up/down orbits the camera: back = down behind the actor, forward = overhead
+--   (the actor's head stays level; aiming gives the mouse back to the view)
 --   loose items and stalker corpses nearby get a name label
 --   the use key (F) takes the nearest one within reach, no aiming needed
 --   when map geometry hides the actor from the camera (roofs, tunnels),
@@ -12,10 +13,13 @@
 -- Uses level.set_cam_custom_position_direction from the modded exes.
 
 local KEY        = DIK_keys.DIK_F6
-local MIN_HEIGHT = 4      -- metres above the actor's chest
-local MAX_HEIGHT = 60
+local MIN_DIST   = 3      -- orbit distance from the actor's chest, metres
+local MAX_DIST   = 70
 local STEP       = 1.15   -- zoom factor per wheel notch
-local PITCH      = 55     -- degrees below the horizon the camera looks at the actor
+local PITCH      = 55     -- starting orbit angle above the horizon, degrees
+local MIN_PITCH  = 3      -- lowest: almost level, behind the actor
+local MAX_PITCH  = 85     -- highest: almost straight down
+local PITCH_SENS = 1.0    -- orbit degrees per degree of mouse look
 local SMOOTHING  = 3      -- engine camera smoothing (1 = none)
 
 -- loot labels
@@ -33,7 +37,9 @@ local active  = false
 local aiming  = false     -- tactical view suspended while aiming down sights
 local covered = false     -- ...or while geometry hides the actor from the camera
 local cover_checked, blocked_since, clear_since = 0, nil, nil
-local height  = 15
+local dist    = 18        -- orbit distance (wheel)
+local orbit   = PITCH     -- orbit angle (mouse up/down)
+local pitch_primed        -- false right after engaging: drop that frame's pitch
 local saved_body          -- show_actor_body before we turned it on
 
 -- The engine skips the actor's body in first person; show_actor_body 2 draws
@@ -80,18 +86,28 @@ end
 
 -- Mouse up/down would tilt the actor's head and torso; outside the aim the
 -- view pitch is held level. Aiming (right mouse) frees it again.
+-- Mouse up/down would tilt the actor's view; instead its pitch change since the
+-- last frame moves the orbit, and the view pitch goes back to level.
+-- Pulling the mouse back looks down (positive pitch), which lowers the camera.
 local function level_pitch()
 	if not db.actor.set_actor_direction then return end
 	local d = db.actor:get_actor_direction()
-	if math.abs(d.y) > 0.001 then
+	if math.abs(d.y) > 0.0001 then
+		if pitch_primed then
+			orbit = orbit - math.deg(d.y) * PITCH_SENS
+			orbit = math.max(MIN_PITCH, math.min(MAX_PITCH, orbit))
+		end
 		db.actor:set_actor_direction(d.x, 0, d.z)
 	end
+	pitch_primed = true
 end
 
 local function cam_position(target)
 	local f    = facing()
-	local back = height / math.tan(math.rad(PITCH))
-	return vector():set(target.x - f.x * back, target.y + height, target.z - f.z * back)
+	local a    = math.rad(orbit)
+	local back = dist * math.cos(a)
+	local up   = dist * math.sin(a)
+	return vector():set(target.x - f.x * back, target.y + up, target.z - f.z * back)
 end
 
 local function place()
@@ -289,6 +305,7 @@ local function suspended()
 end
 
 local function engage()
+	pitch_primed = false
 	show_body(true)
 	place()
 end
@@ -381,9 +398,9 @@ local function on_mouse_wheel(dir, flags)
 	if not active or suspended() then return end
 	dir = tonumber(dir)
 	if dir == 0 then          -- wheel back: zoom out
-		height = math.min(MAX_HEIGHT, height * STEP)
+		dist = math.min(MAX_DIST, dist * STEP)
 	elseif dir == 1 then      -- wheel forward: zoom in
-		height = math.max(MIN_HEIGHT, height / STEP)
+		dist = math.max(MIN_DIST, dist / STEP)
 	end
 	flags.ret_value = false   -- don't switch weapons or scope zoom meanwhile
 end
