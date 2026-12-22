@@ -1,6 +1,6 @@
 # tactical-gamma
 
-An overhead **tactical camera** for [S.T.A.L.K.E.R. G.A.M.M.A.](https://www.stalker-gamma.com/) / Anomaly. Press a key and the view rises above your character. You keep walking with WASD, and aiming down sights drops you back into first person for the shot.
+A camera system for [S.T.A.L.K.E.R. G.A.M.M.A.](https://www.stalker-gamma.com/) / Anomaly that turns the mouse wheel into a perspective selector. You start in the usual first person; scroll back to go over the shoulder, then third person, then up to an overhead **tactical view**. Aiming, buildings, reloads and dialogs drop you into first person by themselves.
 
 It is pure Lua: one script plus a small UI layout file. There are no engine changes and no new models or textures, and it does not touch your saves.
 
@@ -8,45 +8,58 @@ It is pure Lua: one script plus a small UI layout file. There are no engine chan
 
 1. Download **`Tactical-Camera-vX.Y.Z.zip`** from the [latest release](https://github.com/deadlynch/tactical-gamma/releases/latest).
 2. In Mod Organizer 2, install it from the archive and enable it (details below).
-3. Start the game, load a save and press **F6**.
+3. Start the game, load a save and **scroll the mouse wheel back**.
+
+## Perspectives
+
+The mod is always on. The mouse wheel moves through these, continuously:
+
+| wheel | perspective |
+|---|---|
+| all the way back (up to 70 m) | **tactical**, overhead, for planning |
+| middle (about 3–8 m) | **third person**, centred behind and above |
+| almost all the way forward (1–1.5 m) | **over the shoulder**, with a `+` for hip fire |
+| one notch further | plain **first person**, as in the base game |
+
+In first person, **wheel back** goes out to over the shoulder (1 m) and **wheel forward** still selects the next weapon, as usual. Outside first person the wheel never switches weapons. While aiming, it keeps working the scope as usual, and in menus it scrolls the menu.
+
+**F6** is a shortcut: it jumps between first person and the last outside view you used.
 
 ## Controls
 
-| input | in tactical view |
+| input | outside first person |
 |---|---|
-| **F6** | toggle the tactical view on/off |
-| **mouse wheel** | zoom: forward = closer, back = farther (orbit distance 1–70 m). Close in, the camera moves over your right shoulder; far out it centres above you |
+| **mouse wheel** | zoom (see above). Close in, the camera moves over your right shoulder; far out it centres above you |
 | **WASD** | walk as usual; the camera stays behind and above |
 | **mouse left/right** | turn; the camera orbits with your view |
 | **mouse up/down** | orbits the camera vertically: back = lower, down to below your head looking up (-35°, never into the ground); forward = almost straight down (85°) |
 | **use key (F)** | acts on the nearest target within 2.5 m (marked `[F]`): picks up a loose item, loots a stalker or mutant corpse, opens a box, or talks to a stalker |
 | **middle mouse** | pings the enemy under the screen centre (also while aiming or looking through binoculars) |
 | *(screen centre `+`)* | the crosshair: your character's head and weapon follow whatever is under it, and **hip fire** (left mouse without aiming) goes there |
-| **right mouse (aim)** | switches to normal first-person aiming; releasing the aim returns to the tactical view (works with hold and toggle aim) |
-
-The tactical view turns itself off when you die or leave the game.
+| **right mouse (aim)** | switches to normal first-person aiming; releasing the aim returns to the view you had (works with hold and toggle aim) |
+| **F6** | first person ↔ last outside view |
 
 ### First person when it matters
 
-The tactical view steps aside and returns by itself when:
+Any outside view steps aside for first person, and returns by itself, when:
 
 - you **aim** (right mouse);
 - map geometry **hides your character** from the camera (see below);
 - your **hands are busy**: reloading (any weapon type), or an FDDA Redone action such as eating, drinking, bandaging, backpack, headgear, skinning or item pickup;
-- you **talk** to someone: your character turns to the NPC, the dialog opens in first person, and the tactical view returns when it ends.
+- you **talk** to someone: your character turns to the NPC, the dialog opens in first person, and the outside view returns when it ends.
 
 ### Enemy ping
 
-Point the screen centre at an enemy and press the **middle mouse** button. It works in the tactical view and while aiming or using binoculars, in any mode.
+Point the screen centre at an enemy and press the **middle mouse** button. It works in any outside view, and in first person while aiming or using binoculars.
 
 - `v Name  34 m` appears over the target: red for hostile stalkers, orange for mutants.
 - Only enemies **your character can see** can be pinged (`db.actor:see`), so there is no marking through walls.
 - The mark follows the target while you see it, then stays at the last known position. It lasts 30 s and fades over the last 10 s. Up to 8 marks, oldest dropped first.
-- While the tactical view is on, or while aiming, the middle mouse pings instead of the G.A.M.M.A. Close Quarter Combat quick melee. Elsewhere quick melee works as usual.
+- In an outside view, or while aiming, the middle mouse pings instead of the G.A.M.M.A. Close Quarter Combat quick melee. Elsewhere quick melee works as usual.
 
 ### Buildings and tunnels
 
-When map geometry hides your character from the camera (a roof, a floor above, a tunnel, a tall wall), the view drops to first person on its own. It returns to the tactical view once the camera can see you again. Short delays (0.3 s to enter, 0.7 s to leave) keep it from flickering in doorways and under awnings.
+When map geometry hides your character from the camera (a roof, a floor above, a tunnel, a tall wall), the view drops to first person on its own. It returns to the outside view once the camera can see you again. Short delays (0.3 s to enter, 0.7 s to leave) keep it from flickering in doorways and under awnings.
 
 ### Loot labels
 
@@ -84,9 +97,9 @@ Untick or remove the mod in MO2. Nothing is stored in your saves, so they keep w
 
 ## Troubleshooting
 
-- **Nothing happens on F6:** make sure the mod is ticked in MO2 and the game was started after installing. Check that nothing else uses F6, or change `KEY` (see [Settings](#settings)).
+- **Scrolling back does nothing:** make sure the mod is ticked in MO2 and the game was started after installing. Indoors, the camera waits until it can see you, so step outside.
 - **No labels or pings, but the camera works:** the UI file was added while the game was running. Restart the game.
-- **After a crash, your body shows in first person or hip fire feels off:** the game closed while the tactical view was on, so two settings it changes temporarily were not restored. Open the console (`~`) and type `show_actor_body 0` and `g_aimpos 1`.
+- **After a crash, your body shows in first person or hip fire feels off:** the game closed while an outside view was on, so two settings it changes temporarily were not restored. Open the console (`~`) and type `show_actor_body 0` and `g_aimpos 1`.
 - **Crash or error:** the log is in `anomaly/appdata/logs/`. Open an issue with the lines around `tactical_cam`.
 
 ## Settings
@@ -95,7 +108,9 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 
 | constant | default | meaning |
 |---|---|---|
-| `KEY` | `DIK_keys.DIK_F6` | toggle key |
+| `KEY` | `DIK_keys.DIK_F6` | shortcut: first person ↔ last outside view |
+| `FP_RETURN_DIST` | `1` | wheel back from first person comes out this far |
+| `FP_WHEEL_GRACE_MS` | `500` | after entering first person, the rest of the wheel spin is swallowed |
 | `MIN_DIST` / `MAX_DIST` | `1` / `70` | zoom limits: orbit distance from the chest, metres |
 | `STEP` | `1.15` | zoom factor per wheel notch |
 | `PITCH` | `55` | starting orbit angle above the horizon, degrees |
@@ -107,7 +122,7 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 | `PIVOT_NEAR_DIST` / `PIVOT_FAR_DIST` | `1.5` / `8` | the pivot blends between its near and far placement over these distances |
 | `CAM_MIN_ABOVE_FEET` | `0.4` | the camera never goes lower than this above the feet |
 | `SHOW_DOT` | `true` | show the `+` at the screen centre |
-| `AIM_DOWN` / `AIM_UP` | `70` / `70` | head/weapon pitch limits in the tactical view, degrees |
+| `AIM_DOWN` / `AIM_UP` | `70` / `70` | head/weapon pitch limits in the outside views, degrees |
 | `SMOOTHING` | `3` | engine camera smoothing (1 = none) |
 | `LOOT_RADIUS` | `5` | metres around the actor that get loot labels |
 | `MAX_LABELS` | `24` | labels shown at most, nearest first |
@@ -123,14 +138,15 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 
 ## How it works
 
+- **Always on:** `actor_on_first_update` starts the mod in plain first person (a "first person" state that suspends the custom camera like aiming does). Wheel and F6 leave and enter it; the wheel's `flags.ret_value` is cleared everywhere except in chosen first person, so it never switches weapons by accident.
 - **Camera:** placed every actor update with `level.set_cam_custom_position_direction`, behind and above the chest along the *view* yaw (`get_actor_direction`). Following the body facing made the camera jump, because the legs turn in steps.
 - **Visible actor:** first person does not render the body, so `show_actor_body 2` is set while the view is on and the previous value is restored afterwards.
 - **Orbit:** the camera orbits a pivot above the chest at the wheel distance, behind the view yaw. Each update reads the view pitch the mouse added since the last frame and moves the orbit angle by that much instead.
 - **Invisible crosshair:** the camera ray through the pivot is followed (`ray_pick`, ignoring the actor) to what it hits; the actor's view pitch is then set to look at that point from the head. Aiming down sights therefore starts on the same target, third-person style.
 - **Aim:** `actor_on_weapon_zoom_in` suspends the custom camera; `actor_on_weapon_zoom_out` restores it.
-- **Hip fire:** the player's shots leave from the camera. With `g_aimpos` off they go to the screen centre (the `+`) instead of along the weapon, so the script turns it off while the tactical view is engaged and restores the previous value afterwards.
+- **Hip fire:** the player's shots leave from the camera. With `g_aimpos` off they go to the screen centre (the `+`) instead of along the weapon, so the script turns it off while an outside view is engaged and restores the previous value afterwards.
 - **Over the shoulder:** the pivot blends from 0.3 m above the chest and 0.55 m to the right (close) to 0.8 m above and centred (far); the camera looks along the view, so the character sits left of the `+`.
-- **Buildings:** a `ray_pick` limited to static geometry (`rq_target.rqtStatic`) runs from the chest to the camera position; NPCs, items and the actor never block it. "Covered" suspends the tactical view the same way aiming does.
+- **Buildings:** a `ray_pick` limited to static geometry (`rq_target.rqtStatic`) runs from the chest to the camera position; NPCs, items and the actor never block it. "Covered" suspends the outside view the same way aiming does.
 - **Labels:** `level.iterate_nearest` scans every 300 ms; positions are projected each frame with `game.world2ui` onto a HUD window (`configs/ui/tactical_cam.xml`). If that file is not visible (for example, it was added while the game was running), labels turn off instead of crashing.
 - **Use key:** the engine's use ray starts at the camera, which looks at the actor, so it never hits loot. The script takes items with `db.actor:take_item`, opens stalker corpses with `ui_inventory.start("loot", corpse)` and boxes and mutant corpses with `obj:use(db.actor)`. For dialogs, calling `use()` or `run_talk_dialog` by hand opened the loot screen or nothing, so the script turns your character to the NPC's head, switches to first person and presses the real use key (`level.press_action`) three frames later; the engine then follows its normal path.
 - **Busy hands:** polled every frame, since animation names differ per weapon and FDDA's motions fire no HUD animation callback: the active weapon in reload state (`get_state() == 7`) or FDDA Redone's action queue running (`lam2.is_running()`, looked up once and skipped when the mod is absent).

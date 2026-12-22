@@ -20,10 +20,12 @@
 -- stays behind and above, so W is always "up" on the screen.
 -- Uses level.set_cam_custom_position_direction from the modded exes.
 
-local KEY        = DIK_keys.DIK_F6
+local KEY        = DIK_keys.DIK_F6   -- shortcut: first person <-> last outside view
 local MIN_DIST   = 1      -- orbit distance from the actor's chest, metres
 local MAX_DIST   = 70
 local STEP       = 1.15   -- zoom factor per wheel notch
+local FP_RETURN_DIST = 1  -- wheel back from first person returns here (the closest, over the shoulder)
+local FP_WHEEL_GRACE_MS = 500  -- after entering first person, the rest of the spin is swallowed
 local PITCH      = 55     -- starting orbit angle above the horizon, degrees
 local MIN_PITCH  = -35    -- lowest: below the head looking up (kept above the ground)
 local MAX_PITCH  = 85     -- highest: almost straight down
@@ -72,6 +74,9 @@ local covered = false     -- ...or while geometry hides the actor from the camer
 local animating = false   -- ...or while a first-person action plays (reload, eat, bandage)
 local anim_since, anim_end_at
 local talking = false     -- ...or during a conversation
+local fp_mode = false     -- ...or zoomed all the way in: plain first person
+local last_dist           -- outside distance to return to with KEY
+local fp_entered_at = 0
 local talk_since
 local talk_press          -- { id, frames } : press the use key in first person soon
 local talk_release        -- release the use key next frame
@@ -557,7 +562,7 @@ local function camera_blocked()
 end
 
 local function suspended()
-	return aiming or covered or animating or talking
+	return aiming or covered or animating or talking or fp_mode
 end
 
 local function engage()
@@ -579,6 +584,36 @@ local function reset_cover()
 	animating, anim_since, anim_end_at = false, nil, nil
 	talking = false
 	talk_press, talk_release = nil, false
+	fp_mode = false
+end
+
+-- Always on: the game loads in plain first person and the wheel or KEY moves
+-- the camera out. Only death or leaving the game turns it off.
+local function start_in_first_person()
+	if active then return end
+	active = true
+	aiming = false
+	reset_cover()
+	fp_mode = true
+end
+
+-- KEY: first person <-> the last outside view (or FP_RETURN_DIST)
+local function toggle_first_person()
+	if not active then return start_in_first_person() end
+	if fp_mode then
+		if aiming or animating or talking then return end
+		local before = suspended()
+		fp_mode = false
+		dist = math.max(MIN_DIST, last_dist or FP_RETURN_DIST)
+		-- indoors it waits until the camera can see you
+		if before and not suspended() then engage() end
+	else
+		last_dist = dist
+		local before = suspended()
+		fp_mode = true
+		fp_entered_at = time_global()
+		if not before then disengage() end
+	end
 end
 
 local function set_active(on)
@@ -738,19 +773,60 @@ local function on_key_press(dik)
 		return
 	end
 	if dik == KEY and db.actor and db.actor:alive() and actor_menu.is_hud_free() then
-		set_active(not active)
+		toggle_first_person()
 	end
 end
 
+-- The wheel is one continuous zoom: from 70 m overhead down to over the
+-- shoulder, and one more notch forward is plain first person. Wheel back in
+-- that first person returns to third person at FP_RETURN_DIST.
 local function on_mouse_wheel(dir, flags)
-	if not active or suspended() then return end
+	-- menus (inventory, PDA, dialogs) keep their own scrolling
+	if not active or not actor_menu.is_hud_free() then return end
 	dir = tonumber(dir)
+
+	-- aiming: the wheel is the scope's (magnification), as usual
+	if aiming then return end
+
+	if fp_mode then
+		-- (cover is irrelevant here: the camera is already in the head)
+		if animating or talking then
+			flags.ret_value = false
+			return
+		end
+		if time_global() - fp_entered_at < FP_WHEEL_GRACE_MS then
+			flags.ret_value = false   -- rest of the spin that brought us here
+			return
+		end
+		if dir == 0 then
+			-- wheel back: out to third person (no "previous weapon" on this notch);
+			-- indoors it waits as usual until the camera can see you
+			local before = suspended()
+			fp_mode = false
+			dist = math.max(MIN_DIST, FP_RETURN_DIST)
+			if before and not suspended() then engage() end
+			flags.ret_value = false
+		end
+		-- wheel forward stays the game's: next weapon
+		return
+	end
+
+	-- automatic first person (buildings, busy hands, dialogs): no weapon switching
+	flags.ret_value = false
+	if suspended() then return end
+
 	if dir == 0 then          -- wheel back: zoom out
 		dist = math.min(MAX_DIST, dist * STEP)
-	elseif dir == 1 then      -- wheel forward: zoom in
-		dist = math.max(MIN_DIST, dist / STEP)
+	elseif dir == 1 then      -- wheel forward: zoom in, past the closest = first person
+		if dist <= MIN_DIST + 0.001 then
+			last_dist = FP_RETURN_DIST
+			fp_mode = true
+			fp_entered_at = time_global()
+			disengage()
+		else
+			dist = math.max(MIN_DIST, dist / STEP)
+		end
 	end
-	flags.ret_value = false   -- don't switch weapons or scope zoom meanwhile
 end
 
 local function actor_on_net_destroy()
@@ -773,8 +849,13 @@ local function wrap_quick_melee()
 	qd.__tactical_wrapped = true
 end
 
+local function actor_on_first_update()
+	start_in_first_person()
+end
+
 function on_game_start()
 	wrap_quick_melee()
+	RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
 	RegisterScriptCallback("actor_on_update", actor_on_update)
 	RegisterScriptCallback("on_key_press", on_key_press)
 	RegisterScriptCallback("on_mouse_wheel", on_mouse_wheel)
