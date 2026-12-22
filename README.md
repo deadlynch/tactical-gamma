@@ -13,9 +13,16 @@ It is a single Lua script, with no engine changes and no new assets.
 | **WASD** | walk as usual; the camera stays behind and above |
 | **mouse left/right** | turn; the camera orbits with your view |
 | **mouse up/down** | ignored, so the head stays level |
+| **use key (F)** | takes the nearest loot within 2.5 m (marked `[F]`): picks up a loose item or opens a corpse's loot |
 | **right mouse (aim)** | switches to normal first-person aiming; releasing the aim returns to the tactical view (works with hold and toggle aim) |
 
 The tactical view turns itself off when you die or leave the game.
+
+### Loot labels
+
+Within 5 m, loose items (light yellow) and stalker corpses (pale red) get a floating name label that fades with distance. The nearest one within reach turns white with the use key in front: `[F] Knife`.
+
+Inventory boxes are left out on purpose, because Anomaly's hidden stashes are boxes too and a label would give them away. Thrown bolts are skipped.
 
 ## Requirements
 
@@ -25,6 +32,7 @@ The tactical view turns itself off when you die or leave the game.
 
 1. Download this repository as a zip, or clone it.
 2. In MO2, *Install a new mod from an archive*, or copy the folder into `mods/` with `gamedata/` at its root.
+   If you add or update files while the game is running, restart the game: MO2 only exposes new files to a freshly started game.
 3. Enable it. Any position in the load order works, because it adds a new script and overrides nothing.
 
 ## Settings
@@ -38,6 +46,9 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 | `STEP` | `1.15` | zoom factor per wheel notch |
 | `PITCH` | `55` | camera angle below the horizon, degrees |
 | `SMOOTHING` | `3` | engine camera smoothing (1 = none) |
+| `LOOT_RADIUS` | `5` | metres around the actor that get loot labels |
+| `MAX_LABELS` | `24` | labels shown at most, nearest first |
+| `USE_RANGE` | `2.5` | metres: the use key takes loot this close |
 
 ## How it works
 
@@ -45,6 +56,8 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 - **Visible actor:** first person does not render the body, so `show_actor_body 2` is set while the view is on and the previous value is restored afterwards.
 - **Level head:** outside the aim, the view pitch is reset to 0 each update.
 - **Aim:** `actor_on_weapon_zoom_in` suspends the custom camera; `actor_on_weapon_zoom_out` restores it.
+- **Labels:** `level.iterate_nearest` scans every 300 ms; positions are projected each frame with `game.world2ui` onto a HUD window (`configs/ui/tactical_cam.xml`). If that file is not visible (for example, it was added while the game was running), labels turn off instead of crashing.
+- **Use key:** the engine's use ray starts at the camera, which looks at the actor, so it never hits loot. The script takes items with `db.actor:take_item` and opens corpses with `ui_inventory.start("loot", corpse)`.
 
 ## Known limitations
 

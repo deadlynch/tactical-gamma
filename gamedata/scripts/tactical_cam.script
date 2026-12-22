@@ -3,6 +3,8 @@
 --   mouse wheel zoom in/out while it is on
 --   aiming down sights drops to first person; leaving the aim returns here
 --   mouse up/down is ignored (head stays level) except while aiming
+--   loose items and stalker corpses nearby get a name label
+--   the use key (F) takes the nearest one within reach, no aiming needed
 -- The actor keeps walking with WASD and turning with the mouse; the camera
 -- stays behind and above, so W is always "up" on the screen.
 -- Uses level.set_cam_custom_position_direction from the modded exes.
@@ -13,6 +15,12 @@ local MAX_HEIGHT = 60
 local STEP       = 1.15   -- zoom factor per wheel notch
 local PITCH      = 55     -- degrees below the horizon the camera looks at the actor
 local SMOOTHING  = 3      -- engine camera smoothing (1 = none)
+
+-- loot labels
+local LOOT_RADIUS = 5      -- metres around the actor
+local MAX_LABELS  = 24
+local SCAN_MS     = 300    -- how often the surroundings are scanned
+local USE_RANGE   = 2.5    -- metres: the use key takes loot this close
 
 local active  = false
 local aiming  = false     -- tactical view suspended while aiming down sights
@@ -83,6 +91,168 @@ local function place()
 	level.set_cam_custom_position_direction(cam, hpb, SMOOTHING, false, false)
 end
 
+------------------------------------------------------------------------
+-- Loot labels: names floating over loose items and stalker corpses.
+-- Inventory boxes are left out on purpose: hidden stashes are boxes too.
+------------------------------------------------------------------------
+class "TacticalLabels" (CUIScriptWnd)
+
+function TacticalLabels:__init() super()
+	self:SetAutoDelete(true)
+	self:SetWndRect(Frect():set(0, 0, 1024, 768))
+	local xml = CScriptXmlInit()
+	xml:ParseFile("tactical_cam.xml")
+	self.pool = {}
+	for i = 1, MAX_LABELS do
+		local st = xml:InitStatic("label", self)
+		st:Show(false)
+		self.pool[i] = st
+	end
+end
+
+local labels_wnd
+local targets   = {}   -- { id, text, kind, yoff }
+local last_scan = 0
+local use_target       -- nearest target within USE_RANGE, refreshed every frame
+local use_key_name
+
+-- "[F]" from whatever key "use" is bound to
+local function use_prefix()
+	if not use_key_name then
+		-- DIK_keys is an engine enum (userdata), not iterable: look names up one by one
+		use_key_name = "F"
+		pcall(function()
+			local dik = bind_to_dik(key_bindings.kUSE)
+			local names = { "A","B","C","D","E","F","G","H","I","J","K","L","M",
+				"N","O","P","Q","R","S","T","U","V","W","X","Y","Z",
+				"1","2","3","4","5","6","7","8","9","0","SPACE","RETURN","TAB" }
+			for _, n in ipairs(names) do
+				if DIK_keys["DIK_" .. n] == dik then use_key_name = n return end
+			end
+		end)
+	end
+	return "[" .. use_key_name .. "] "
+end
+
+local function hide_labels()
+	use_target = nil
+	if not labels_wnd then return end
+	for i = 1, MAX_LABELS do labels_wnd.pool[i]:Show(false) end
+end
+
+local function scan()
+	local here = db.actor:position()
+	local found = {}
+	level.iterate_nearest(here, LOOT_RADIUS, function(obj)
+		if obj:id() == 0 then return end
+		if obj:is_inventory_item() then
+			local sec = obj:section()
+			if not obj:parent() and not string.find(sec, "^bolt") then
+				found[#found + 1] = { id = obj:id(), text = ui_item.get_sec_name(sec), kind = "item", yoff = 0.35 }
+			end
+		elseif IsStalker(obj) and not obj:alive() then
+			found[#found + 1] = { id = obj:id(), text = obj:character_name(), kind = "corpse", yoff = 0.6 }
+		end
+	end)
+	for _, t in ipairs(found) do
+		local o = level.object_by_id(t.id)
+		t.dist = o and o:position():distance_to(here) or LOOT_RADIUS
+	end
+	table.sort(found, function(a, b) return a.dist < b.dist end)
+	targets = found
+end
+
+local labels_missing   -- the layout file is not visible (e.g. added while the game ran)
+
+local function update_labels()
+	if labels_missing then return end
+	if not labels_wnd then
+		-- a missing UI xml is a fatal engine error, so check first
+		if not getFS():exist("$game_config$", "ui\\tactical_cam.xml") then
+			labels_missing = true
+			printf("! [tactical_cam] ui\\tactical_cam.xml not found: loot labels off (restart the game)")
+			return
+		end
+		labels_wnd = TacticalLabels()
+		get_hud():AddDialogToRender(labels_wnd)
+	end
+	if not actor_menu.is_hud_free() then return hide_labels() end
+
+	local now = time_global()
+	if now - last_scan > SCAN_MS then
+		last_scan = now
+		scan()
+	end
+
+	local here = db.actor:position()
+	use_target = nil
+	local best = USE_RANGE
+	for _, t in ipairs(targets) do
+		local o = level.object_by_id(t.id)
+		if o and not (t.kind == "item" and o:parent()) then
+			local d = o:position():distance_to(here)
+			if d <= best then best, use_target = d, t end
+		end
+	end
+
+	local n = 0
+	for _, t in ipairs(targets) do
+		if n >= MAX_LABELS then break end
+		local o = level.object_by_id(t.id)
+		-- picked up or gone since the last scan: skip it
+		if o and not (t.kind == "item" and o:parent()) then
+			local p  = o:position()
+			local sp = game.world2ui(vector():set(p.x, p.y + t.yoff, p.z), false)
+			if sp.x >= 0 and sp.y >= 0 then
+				n = n + 1
+				local st = labels_wnd.pool[n]
+				local d  = p:distance_to(here)
+				local a  = math.floor(255 - 175 * math.min(1, d / LOOT_RADIUS))
+				local tc = st:TextControl()
+				if t == use_target then
+					tc:SetText(use_prefix() .. t.text)
+					tc:SetTextColor(GetARGB(255, 255, 255, 255))
+				elseif t.kind == "corpse" then
+					tc:SetText(t.text)
+					tc:SetTextColor(GetARGB(a, 205, 140, 130))
+				else
+					tc:SetText(t.text)
+					tc:SetTextColor(GetARGB(a, 230, 220, 160))
+				end
+				st:SetWndPos(vector2():set(sp.x - 150, sp.y - 9))
+				st:Show(true)
+			end
+		end
+	end
+	for i = n + 1, MAX_LABELS do labels_wnd.pool[i]:Show(false) end
+end
+
+-- The engine's use ray starts at the camera, which looks at the actor from
+-- above, so it never hits the loot. Take it directly instead.
+local function use_nearest()
+	local t = use_target
+	if not t then return false end
+	local o = level.object_by_id(t.id)
+	if not o or o:position():distance_to(db.actor:position()) > USE_RANGE + 0.5 then return false end
+	if t.kind == "item" then
+		if o:parent() then return false end
+		db.actor:take_item(o)
+	else
+		ui_inventory.start("loot", o)
+	end
+	use_target = nil
+	last_scan = 0   -- rescan next frame
+	return true
+end
+
+local function destroy_labels()
+	if labels_wnd then
+		get_hud():RemoveDialogToRender(labels_wnd)
+		labels_wnd = nil
+	end
+	targets = {}
+end
+
 local function engage()
 	show_body(true)
 	place()
@@ -90,6 +260,7 @@ end
 
 local function disengage()
 	level.remove_cam_custom_position_direction()
+	hide_labels()
 	show_body(false)
 end
 
@@ -125,11 +296,17 @@ local function actor_on_update()
 		if not aiming then
 			level_pitch()
 			place()
+			update_labels()
 		end
 	end
 end
 
 local function on_key_press(dik)
+	if active and not aiming and dik_to_bind(dik) == key_bindings.kUSE
+		and db.actor and db.actor:alive() and actor_menu.is_hud_free() then
+		use_nearest()
+		return
+	end
 	if dik == KEY and db.actor and db.actor:alive() and actor_menu.is_hud_free() then
 		set_active(not active)
 	end
@@ -148,6 +325,7 @@ end
 
 local function actor_on_net_destroy()
 	if active then set_active(false) end
+	destroy_labels()
 end
 
 function on_game_start()
