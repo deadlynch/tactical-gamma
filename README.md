@@ -31,7 +31,7 @@ The tactical view steps aside and returns by itself when:
 
 ### Enemy ping
 
-Point the screen centre at an enemy and press the **middle mouse** button. It works in the tactical view and while aiming or using binoculars, in any mode (*experimental*).
+Point the screen centre at an enemy and press the **middle mouse** button. It works in the tactical view and while aiming or using binoculars, in any mode.
 
 - `v Name  34 m` appears over the target: red for hostile stalkers, orange for mutants.
 - Only enemies **your character can see** can be pinged (`db.actor:see`), so there is no marking through walls.
@@ -46,7 +46,7 @@ When map geometry hides your character from the camera (a roof, a floor above, a
 
 Within 5 m, loose items (light yellow), stalker and mutant corpses (pale red) and friendly or neutral stalkers you can talk to (light green) get a floating name label that fades with distance. The nearest one within reach turns white with the use key in front: `[F] Knife`.
 
-Boxes and stashes get a label only as the `[F]` target, so they stay discreet. An unknown stash is empty until you get its tip, so this gives nothing away. Mutant corpses and boxes are *experimental*. Thrown bolts are skipped.
+Boxes and stashes get a label only as the `[F]` target, so they stay discreet. An unknown stash is empty until you get its tip, so this gives nothing away. Thrown bolts are skipped.
 
 ## Requirements
 
