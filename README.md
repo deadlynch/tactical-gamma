@@ -2,7 +2,13 @@
 
 An overhead **tactical camera** for [S.T.A.L.K.E.R. G.A.M.M.A.](https://www.stalker-gamma.com/) / Anomaly. Press a key and the view rises above your character. You keep walking with WASD, and aiming down sights drops you back into first person for the shot.
 
-It is a single Lua script, with no engine changes and no new assets.
+It is pure Lua: one script plus a small UI layout file. There are no engine changes and no new models or textures, and it does not touch your saves.
+
+## Quick start
+
+1. Download **`Tactical-Camera-vX.Y.Z.zip`** from the [latest release](https://github.com/deadlynch/tactical-gamma/releases/latest).
+2. In Mod Organizer 2, install it from the archive and enable it (details below).
+3. Start the game, load a save and press **F6**.
 
 ## Controls
 
@@ -54,10 +60,34 @@ Boxes and stashes get a label only as the `[F]` target, so they stay discreet. A
 
 ## Install (Mod Organizer 2)
 
-1. Download this repository as a zip, or clone it.
-2. In MO2, *Install a new mod from an archive*, or copy the folder into `mods/` with `gamedata/` at its root.
-   If you add or update files while the game is running, restart the game: MO2 only exposes new files to a freshly started game.
-3. Enable it. Any position in the load order works, because it adds a new script and overrides nothing.
+1. Download **`Tactical-Camera-vX.Y.Z.zip`** from the [latest release](https://github.com/deadlynch/tactical-gamma/releases/latest). It has `gamedata/` at its root, ready for MO2.
+   *Don't* use GitHub's green "Code → Download ZIP": that archive has an extra top folder plus the README and license, and MO2 will not find `gamedata/` in it.
+2. In MO2, click the **Install a new mod from an archive** button (the CD icon at the top left) and pick the zip. Name the mod, for example *Tactical Camera*.
+3. **Tick it** in the left pane. Any position in the load order works, because it only adds files and overrides nothing; the bottom of the list is a safe choice.
+4. Launch the game **from MO2** as usual.
+
+**Updating:** install the new zip over the old mod (MO2 offers *Replace*). Close the game first: MO2 only exposes new or changed files to a freshly started game.
+
+**Manual install (no MO2):** copy the `gamedata` folder from the zip into the Anomaly folder, merging with the existing `gamedata`.
+
+## Uninstall
+
+Untick or remove the mod in MO2. Nothing is stored in your saves, so they keep working.
+
+## Compatibility
+
+- **Required:** demonized's modded exes (GAMMA already has them).
+- **FDDA Redone** (part of GAMMA): eating, bandaging and the other FDDA actions switch to first person. Without it, reloads still do.
+- **G.A.M.M.A. Close Quarter Combat** (part of GAMMA): its middle-mouse quick melee is paused while you ping. Without it, the middle mouse just pings.
+- Other camera mods that also move the player camera (third-person or freecam mods) may fight with this one. Use one at a time.
+- Tested on G.A.M.M.A. 0.9.5.1.
+
+## Troubleshooting
+
+- **Nothing happens on F6:** make sure the mod is ticked in MO2 and the game was started after installing. Check that nothing else uses F6, or change `KEY` (see [Settings](#settings)).
+- **No labels or pings, but the camera works:** the UI file was added while the game was running. Restart the game.
+- **Your body shows in first person after a crash:** the game closed while the tactical view was on. Open the console (`~`) and type `show_actor_body 0`.
+- **Crash or error:** the log is in `anomaly/appdata/logs/`. Open an issue with the lines around `tactical_cam`.
 
 ## Settings
 
@@ -101,13 +131,13 @@ Edit the constants at the top of `gamedata/scripts/tactical_cam.script`:
 
 ## Known limitations
 
-- Shooting without aiming still fires from the camera, toward the ground. Aim (right mouse) to shoot.
+- Shooting without aiming still fires from the camera, not from the weapon. Aim (right mouse) to shoot.
 - Switching between the tactical and the aiming view is an instant cut.
 
 ## Roadmap ideas
 
 - Twin-stick mode: aim at the mouse cursor with a laser (`game.ui2world`), shoot from the body.
-- MCM options for key, angle and zoom.
+- MCM options for the keys, angles, zoom and timings, so nothing needs editing by hand.
 - Free "planning" camera with slowed time.
 
 ## License
